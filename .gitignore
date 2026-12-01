@@ -1,4 +1,6 @@
 .env
 bin/
+scheduler
+cli
 *.db
 /tmp/
