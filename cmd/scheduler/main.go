@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"os"
@@ -10,19 +13,40 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
-	"samecompany/internal/db"
-	"samecompany/internal/processor"
-	"samecompany/internal/scheduler"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/joho/godotenv"
+	"gorm.io/gorm"
+
+	"samecompany/internal/db"
+	"samecompany/internal/processor"
+	"samecompany/internal/scheduler"
 )
+
+// manifestEntry mirrors the JSON written by ingest.sh
+type manifestEntry struct {
+	R2Key      string   `json:"r2_key"`
+	Title      string   `json:"title"`
+	Artist     string   `json:"artist"`
+	Language   string   `json:"language"`
+	Duration   int      `json:"duration"`
+	Blocks     []string `json:"blocks"`
+	Weight     int      `json:"weight"`
+	IngestedAt string   `json:"ingested_at"`
+}
 
 func main() {
 	godotenv.Load()
+
+	// Dispatch subcommand before starting the stream
+	if len(os.Args) > 1 && os.Args[1] == "import-r2" {
+		runImportR2()
+		return
+	}
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
@@ -129,4 +153,110 @@ func getEnv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// runImportR2 reads ingest/manifest.json from R2 and upserts songs + block links
+// into the prod SQLite database. Called via: /app/scheduler import-r2
+func runImportR2() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	})))
+
+	dbPath := getEnv("DB_PATH", "./scheduler.db")
+	database, err := db.Open(dbPath)
+	if err != nil {
+		log.Fatalf("import-r2: open db: %v", err)
+	}
+	if err := db.SeedBlocks(database); err != nil {
+		log.Fatalf("import-r2: seed blocks: %v", err)
+	}
+
+	s3c := newS3Client()
+	bucket := mustEnv("R2_BUCKET_NAME")
+	const manifestKey = "ingest/manifest.json"
+
+	// Download manifest from R2
+	out, err := s3c.GetObject(context.Background(), &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(manifestKey),
+	})
+	if err != nil {
+		log.Fatalf("import-r2: get manifest: %v", err)
+	}
+	defer out.Body.Close()
+
+	body, err := io.ReadAll(out.Body)
+	if err != nil {
+		log.Fatalf("import-r2: read manifest body: %v", err)
+	}
+
+	var entries []manifestEntry
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&entries); err != nil {
+		log.Fatalf("import-r2: parse manifest: %v", err)
+	}
+
+	slog.Info("manifest loaded", "songs", len(entries))
+
+	var processed, failed int
+
+	for _, entry := range entries {
+		if err := importEntry(database, entry); err != nil {
+			slog.Error("import-r2: failed entry", "r2_key", entry.R2Key, "err", err)
+			failed++
+		} else {
+			processed++
+		}
+	}
+
+	slog.Info("import-r2 complete", "processed", processed, "failed", failed)
+	if failed > 0 {
+		os.Exit(1)
+	}
+}
+
+func importEntry(database *gorm.DB, entry manifestEntry) error {
+	// Upsert song keyed on r2_key
+	var song db.Song
+	result := database.Where("r2_key = ?", entry.R2Key).First(&song)
+
+	isNew := result.Error != nil
+
+	song.Title = entry.Title
+	song.Artist = entry.Artist
+	song.Language = entry.Language
+	song.DurationSecs = entry.Duration
+	song.R2Key = entry.R2Key
+
+	if isNew {
+		if err := database.Create(&song).Error; err != nil {
+			return fmt.Errorf("create song: %w", err)
+		}
+		slog.Info("import-r2: inserted", "r2_key", entry.R2Key)
+	} else {
+		if err := database.Save(&song).Error; err != nil {
+			return fmt.Errorf("update song: %w", err)
+		}
+		slog.Info("import-r2: updated", "r2_key", entry.R2Key)
+	}
+
+	// Upsert block links
+	for _, blockName := range entry.Blocks {
+		var block db.Block
+		if err := database.Where("name = ?", blockName).First(&block).Error; err != nil {
+			slog.Warn("import-r2: block not found, skipping", "block", blockName)
+			continue
+		}
+
+		bs := db.BlockSong{
+			BlockID:   block.ID,
+			SongID:    song.ID,
+			Weight:    entry.Weight,
+			UpdatedAt: time.Now(),
+		}
+		if err := database.Save(&bs).Error; err != nil {
+			return fmt.Errorf("upsert block_song (%s→%s): %w", entry.R2Key, blockName, err)
+		}
+	}
+
+	return nil
 }
