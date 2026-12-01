@@ -62,7 +62,8 @@ check_r2() {
 # ── R2 helpers ───────────────────────────────────────────────────────
 r2_upload() {
     local src="$1" key="$2"
-    aws s3 cp --endpoint-url "$R2_ENDPOINT" "$src" "s3://${R2_BUCKET_NAME}/${key}" --quiet
+    aws s3 cp --endpoint-url "$R2_ENDPOINT" "$src" "s3://${R2_BUCKET_NAME}/${key}" 2>&1 | tee -a "$LOG_FILE" >&2
+    return "${PIPESTATUS[0]}"
 }
 
 r2_download() {
