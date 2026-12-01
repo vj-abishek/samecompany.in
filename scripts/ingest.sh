@@ -291,9 +291,16 @@ process_song() {
             check_ytdlp
             local yt_url="${url:-https://youtube.com/watch?v=${id_or_path}}"
             log "Downloading from YouTube: $yt_url"
+            local ytdlp_cookies=()
+            local cookies_file="$SCRIPT_DIR/../cookies.txt"
+            if [[ -f "$cookies_file" ]]; then
+                log "Using cookies.txt"
+                ytdlp_cookies=(--cookies "$cookies_file")
+            fi
             if ! yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" \
                     --merge-output-format mp4 \
                     -o "$work_dir/input.%(ext)s" \
+                    "${ytdlp_cookies[@]+"${ytdlp_cookies[@]}"}" \
                     "$yt_url" --quiet 2>>"$LOG_FILE"; then
                 err "yt-dlp failed for $yt_url"
                 echo "fail:yt-dlp download failed"

@@ -5,3 +5,4 @@ bin/
 *.db
 /tmp/
 logs/
+cookies.txt
