@@ -9,7 +9,8 @@ import (
 )
 
 func Current(database *gorm.DB, t time.Time) (*db.Block, error) {
-	hour := t.Hour()
+	ist := time.FixedZone("IST", 5*60*60+30*60)
+	hour := t.In(ist).Hour()
 
 	var blocks []db.Block
 	if err := database.Find(&blocks).Error; err != nil {
