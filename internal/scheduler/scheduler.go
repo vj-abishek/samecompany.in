@@ -8,11 +8,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"gorm.io/gorm"
+
 	"samecompany/internal/block"
 	"samecompany/internal/db"
 	"samecompany/internal/r2"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"gorm.io/gorm"
 )
 
 type Scheduler struct {
@@ -22,6 +23,7 @@ type Scheduler struct {
 	bucket   string
 	fifo     string
 	fallback string
+	fifoW    *os.File // kept open for the lifetime of the scheduler
 }
 
 func New(database *gorm.DB, s3c *s3.Client, bucket, fifoPath, fallbackKey string) *Scheduler {
@@ -41,6 +43,19 @@ type songWithWeight struct {
 }
 
 func (s *Scheduler) Run(ctx context.Context) error {
+	// Open the FIFO for writing — blocks until FFmpeg opens the read end.
+	// Keeping it open prevents FFmpeg from seeing EOF between songs.
+	f, err := os.OpenFile(s.fifo, os.O_WRONLY, os.ModeNamedPipe)
+	if err != nil {
+		return fmt.Errorf("open fifo: %w", err)
+	}
+	s.fifoW = f
+	defer s.fifoW.Close()
+
+	if _, err := fmt.Fprintln(s.fifoW, "ffconcat version 1.0"); err != nil {
+		return fmt.Errorf("write fifo header: %w", err)
+	}
+
 	if err := s.boot(ctx); err != nil {
 		return fmt.Errorf("boot: %w", err)
 	}
@@ -61,34 +76,35 @@ func (s *Scheduler) Run(ctx context.Context) error {
 }
 
 func (s *Scheduler) boot(ctx context.Context) error {
-	var state db.StreamState
-	err := s.db.Preload("CurrentSong").Preload("CurrentBlock").First(&state, 1).Error
-
 	now := time.Now()
-	currentBlock, err2 := block.Current(s.db, now)
-	if err2 != nil {
-		return fmt.Errorf("resolve block: %w", err2)
+
+	currentBlock, err := block.Current(s.db, now)
+	if err != nil {
+		return fmt.Errorf("resolve block: %w", err)
 	}
 
-	if err != nil {
-		// No prior state — fresh start
+	var state db.StreamState
+	stateErr := s.db.Preload("CurrentSong").Preload("CurrentBlock").First(&state, 1).Error
+
+	if stateErr != nil {
+		// No prior state — start fresh
 		return s.startFresh(ctx, currentBlock, now)
 	}
-
-	elapsed := now.Sub(state.SongStartedAt)
-	duration := time.Duration(state.CurrentSong.DurationSecs) * time.Second
 
 	if currentBlock.IsOffHours {
 		return s.writeOffHours(ctx)
 	}
 
+	elapsed := now.Sub(state.SongStartedAt)
+	duration := time.Duration(state.CurrentSong.DurationSecs) * time.Second
+
 	if elapsed < duration {
-		// Resume in-progress song — rewrite to FIFO from start
+		// Resume song still in progress
 		url, err := r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
 		if err != nil {
 			return err
 		}
-		return s.writeToFIFO(url, true)
+		return s.writeToFIFO(url)
 	}
 
 	// Song already over — pick fresh
@@ -110,7 +126,7 @@ func (s *Scheduler) startFresh(ctx context.Context, blk *db.Block, now time.Time
 		return err
 	}
 
-	if err := s.writeToFIFO(url, true); err != nil {
+	if err := s.writeToFIFO(url); err != nil {
 		return err
 	}
 
@@ -119,14 +135,13 @@ func (s *Scheduler) startFresh(ctx context.Context, blk *db.Block, now time.Time
 
 func (s *Scheduler) tick(ctx context.Context) error {
 	var state db.StreamState
-	if err := s.db.Preload("CurrentSong").Preload("CurrentBlock").First(&state, 1).Error; err != nil {
+	if err := s.db.Preload("CurrentSong").First(&state, 1).Error; err != nil {
 		return err
 	}
 
 	now := time.Now()
 	elapsed := now.Sub(state.SongStartedAt)
-	duration := time.Duration(state.CurrentSong.DurationSecs) * time.Second
-	remaining := duration - elapsed
+	remaining := time.Duration(state.CurrentSong.DurationSecs)*time.Second - elapsed
 
 	currentBlock, err := block.Current(s.db, now)
 	if err != nil {
@@ -134,7 +149,6 @@ func (s *Scheduler) tick(ctx context.Context) error {
 	}
 
 	if currentBlock.IsOffHours {
-		// Off-hours: nothing to manage — FFmpeg loops the fallback
 		return nil
 	}
 
@@ -151,7 +165,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 			return err
 		}
 
-		if err := s.writeToFIFO(url, false); err != nil {
+		if err := s.writeToFIFO(url); err != nil {
 			return err
 		}
 
@@ -162,7 +176,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		slog.Info("queued next song", "title", next.Title, "artist", next.Artist)
 	}
 
-	// Promote next song to current when time is up
+	// Promote next to current when time is up
 	if remaining <= 0 && state.NextSongID != nil {
 		s.db.Create(&db.PlayHistory{SongID: state.CurrentSongID, PlayedAt: now})
 
@@ -187,7 +201,6 @@ func (s *Scheduler) pickSong(blockID uint) (*db.Song, error) {
 		return nil, err
 	}
 	if len(songs) == 0 {
-		// Relax window to 1 hour
 		songs, err = s.eligibleSongs(blockID, time.Hour)
 		if err != nil {
 			return nil, err
@@ -253,33 +266,19 @@ func (s *Scheduler) writeOffHours(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.writeToFIFO(url, true)
+	return s.writeToFIFO(url)
 }
 
-// writeToFIFO writes an ffconcat entry to the FIFO.
-// If header is true, writes the ffconcat header first (boot / first song).
-func (s *Scheduler) writeToFIFO(url string, header bool) error {
-	f, err := os.OpenFile(s.fifo, os.O_WRONLY, os.ModeNamedPipe)
-	if err != nil {
-		return fmt.Errorf("open fifo: %w", err)
-	}
-	defer f.Close()
-
-	if header {
-		if _, err := fmt.Fprintln(f, "ffconcat version 1.0"); err != nil {
-			return err
-		}
-	}
-	_, err = fmt.Fprintf(f, "file '%s'\n", url)
+func (s *Scheduler) writeToFIFO(url string) error {
+	_, err := fmt.Fprintf(s.fifoW, "file '%s'\n", url)
 	return err
 }
 
 func (s *Scheduler) saveState(blockID, songID uint, startedAt time.Time) error {
-	state := db.StreamState{
+	return s.db.Save(&db.StreamState{
 		ID:             1,
 		CurrentBlockID: blockID,
 		CurrentSongID:  songID,
 		SongStartedAt:  startedAt,
-	}
-	return s.db.Save(&state).Error
+	}).Error
 }

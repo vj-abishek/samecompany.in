@@ -1,14 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
-	"samecompany/internal/db"
-	"samecompany/internal/r2"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -17,9 +18,8 @@ import (
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
 
-	"context"
-	"os/exec"
-	"strconv"
+	"samecompany/internal/db"
+	"samecompany/internal/r2"
 )
 
 var (
@@ -59,10 +59,14 @@ func songCmd() *cobra.Command {
 	// song add
 	add := &cobra.Command{Use: "add", Short: "Upload and register a song"}
 	var addFile, addTitle, addArtist, addLang string
+	var addBlocks []string
+	var addWeight int
 	add.Flags().StringVar(&addFile, "file", "", "Path to .mp4 file (required)")
 	add.Flags().StringVar(&addTitle, "title", "", "Song title (required)")
 	add.Flags().StringVar(&addArtist, "artist", "", "Artist name (required)")
 	add.Flags().StringVar(&addLang, "language", "tamil", "Language (tamil|instrumental|english)")
+	add.Flags().StringArrayVar(&addBlocks, "block", nil, "Block(s) to link to, e.g. --block evening --block night")
+	add.Flags().IntVar(&addWeight, "weight", 5, "Weight for linked blocks (1–10)")
 	add.MarkFlagRequired("file")
 	add.MarkFlagRequired("title")
 	add.MarkFlagRequired("artist")
@@ -91,6 +95,20 @@ func songCmd() *cobra.Command {
 			return fmt.Errorf("create song: %w", err)
 		}
 		fmt.Printf("Created song id=%d  key=%s  duration=%ds\n", song.ID, key, dur)
+
+		for _, blockName := range addBlocks {
+			var blk db.Block
+			if err := database.Where("name = ?", blockName).First(&blk).Error; err != nil {
+				fmt.Printf("warning: block %q not found, skipping\n", blockName)
+				continue
+			}
+			bs := db.BlockSong{BlockID: blk.ID, SongID: song.ID, Weight: addWeight}
+			if err := database.Save(&bs).Error; err != nil {
+				fmt.Printf("warning: could not link to block %q: %v\n", blockName, err)
+				continue
+			}
+			fmt.Printf("Linked to block %q with weight %d\n", blockName, addWeight)
+		}
 		return nil
 	}
 
