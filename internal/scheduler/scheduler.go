@@ -118,7 +118,8 @@ func (s *Scheduler) startFresh(ctx context.Context, blk *db.Block, now time.Time
 
 	song, err := s.pickSong(blk.ID)
 	if err != nil {
-		return err
+		slog.Warn("block exhausted, playing fallback", "block", blk.Name)
+		return s.writeOffHours(ctx)
 	}
 
 	url, err := r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
@@ -156,8 +157,9 @@ func (s *Scheduler) tick(ctx context.Context) error {
 	if remaining <= 30*time.Second && state.NextSongID == nil {
 		next, err := s.pickSong(currentBlock.ID)
 		if err != nil {
-			slog.Warn("could not pick next song", "err", err)
-			return nil
+			// Block exhausted — queue fallback, next tick will retry the block
+			slog.Warn("block exhausted, queuing fallback", "block", currentBlock.Name)
+			return s.writeOffHours(ctx)
 		}
 
 		url, err := r2.PresignURL(ctx, s.presign, s.bucket, next.R2Key)
