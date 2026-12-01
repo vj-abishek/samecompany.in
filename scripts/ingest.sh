@@ -243,7 +243,7 @@ make_fail_entry() {
     python3 - "$entry_json" "$error_msg" <<'PYEOF'
 import json, sys, datetime
 entry = json.loads(sys.argv[1])
-entry['failed_at'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+entry['failed_at'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 entry['error'] = sys.argv[2]
 print(json.dumps(entry))
 PYEOF
@@ -384,7 +384,7 @@ process_song() {
 
     # ── REGISTER ─────────────────────────────────────────────────────
     local ingested_at
-    ingested_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    ingested_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
     # Build entry JSON safely via Python args — no string injection
     local entry_json
