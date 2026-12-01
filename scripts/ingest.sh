@@ -94,12 +94,11 @@ PYEOF
 }
 
 manifest_upsert() {
-    local manifest_path="$1"
-    # entry JSON is passed via stdin
-    python3 - "$manifest_path" <<'PYEOF'
+    local manifest_path="$1" entry_json="$2"
+    python3 - "$manifest_path" "$entry_json" <<'PYEOF'
 import json, sys
 manifest = json.load(open(sys.argv[1]))
-entry = json.load(sys.stdin)
+entry = json.loads(sys.argv[2])
 found = False
 for i, s in enumerate(manifest):
     if s['r2_key'] == entry['r2_key']:
@@ -197,12 +196,12 @@ generate_black_artwork() {
 }
 
 # ── failed.json helpers ───────────────────────────────────────────────
-# Accepts JSON on stdin; deduplicates by source+id/path
 failed_append() {
-    python3 - "$FAILED_JSON" <<'PYEOF'
+    local entry_json="$1"
+    python3 - "$FAILED_JSON" "$entry_json" <<'PYEOF'
 import json, sys
-path = sys.argv[1]
-entry = json.load(sys.stdin)
+path, entry_json = sys.argv[1], sys.argv[2]
+entry = json.loads(entry_json)
 try:
     failures = json.load(open(path))
 except (FileNotFoundError, json.JSONDecodeError):
@@ -221,16 +220,16 @@ with open(path, 'w') as f:
 PYEOF
 }
 
-# Accepts original entry JSON on stdin; removes matching entry
 failed_remove() {
-    python3 - "$FAILED_JSON" <<'PYEOF'
+    local entry_json="$1"
+    python3 - "$FAILED_JSON" "$entry_json" <<'PYEOF'
 import json, sys
-path = sys.argv[1]
-entry = json.load(sys.stdin)
+path, entry_json = sys.argv[1], sys.argv[2]
+entry = json.loads(entry_json)
 try:
     failures = json.load(open(path))
 except (FileNotFoundError, json.JSONDecodeError):
-    return
+    failures = []
 key = entry.get('id') or entry.get('path', '')
 failures = [f for f in failures if (f.get('id') or f.get('path','')) != key]
 with open(path, 'w') as f:
@@ -238,15 +237,14 @@ with open(path, 'w') as f:
 PYEOF
 }
 
-# ── build a failure entry JSON ────────────────────────────────────────
-# Args: original entry JSON (stdin), error message ($1)
+# Args: entry_json, error_message — returns updated entry JSON on stdout
 make_fail_entry() {
-    local error_msg="$1"
-    python3 - "$error_msg" <<'PYEOF'
+    local entry_json="$1" error_msg="$2"
+    python3 - "$entry_json" "$error_msg" <<'PYEOF'
 import json, sys, datetime
-entry = json.load(sys.stdin)
+entry = json.loads(sys.argv[1])
 entry['failed_at'] = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
-entry['error'] = sys.argv[1]
+entry['error'] = sys.argv[2]
 print(json.dumps(entry))
 PYEOF
 }
@@ -407,7 +405,7 @@ print(json.dumps({
 PYEOF
     )
 
-    printf '%s' "$entry_json" | manifest_upsert "$LOCAL_MANIFEST"
+    manifest_upsert "$LOCAL_MANIFEST" "$entry_json"
 
     if ! upload_manifest; then
         err "manifest upload failed — song is in R2 but NOT in manifest. Re-run to fix."
@@ -486,8 +484,8 @@ PYEOF
                 (( failed++ )) || true
                 local fail_msg="${result#fail:}"
                 local fail_entry
-                fail_entry=$(printf '%s' "$entry" | make_fail_entry "$fail_msg")
-                printf '%s' "$fail_entry" | failed_append
+                fail_entry=$(make_fail_entry "$entry" "$fail_msg")
+                failed_append "$fail_entry"
                 ;;
         esac
     done
@@ -567,14 +565,14 @@ PYEOF
 
         case "$result" in
             ok|skip)
-                printf '%s' "$entry" | failed_remove
+                failed_remove "$entry"
                 (( succeeded++ )) || true
                 ;;
             fail*)
                 local fail_msg="${result#fail:}"
                 local fail_entry
-                fail_entry=$(printf '%s' "$entry" | make_fail_entry "$fail_msg")
-                printf '%s' "$fail_entry" | failed_append
+                fail_entry=$(make_fail_entry "$entry" "$fail_msg")
+                failed_append "$fail_entry"
                 (( still_failed++ )) || true
                 ;;
         esac
