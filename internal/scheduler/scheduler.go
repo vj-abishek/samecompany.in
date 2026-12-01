@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
@@ -113,13 +114,19 @@ func (s *Scheduler) boot(ctx context.Context) error {
 
 func (s *Scheduler) startFresh(ctx context.Context, blk *db.Block, now time.Time) error {
 	if blk.IsOffHours {
-		return s.writeOffHours(ctx)
+		if err := s.writeOffHours(ctx); err != nil {
+			return err
+		}
+		return s.saveFallbackState(blk.ID, now)
 	}
 
 	song, err := s.pickSong(blk.ID)
 	if err != nil {
 		slog.Warn("block exhausted, playing fallback", "block", blk.Name)
-		return s.writeOffHours(ctx)
+		if err := s.writeOffHours(ctx); err != nil {
+			return err
+		}
+		return s.saveFallbackState(blk.ID, now)
 	}
 
 	url, err := r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
@@ -137,11 +144,29 @@ func (s *Scheduler) startFresh(ctx context.Context, blk *db.Block, now time.Time
 func (s *Scheduler) tick(ctx context.Context) error {
 	var state db.StreamState
 	if err := s.db.Preload("CurrentSong").First(&state, 1).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil // no state yet — still booting or fallback not yet saved
+		}
 		return err
 	}
 
 	now := time.Now()
 	elapsed := now.Sub(state.SongStartedAt)
+
+	// Fallback mode (CurrentSongID=0): re-queue the fallback URL every 45 min
+	// so FFmpeg always has a next entry before the current one ends.
+	if state.CurrentSongID == 0 {
+		if elapsed >= 45*time.Minute {
+			slog.Info("re-queuing fallback", "elapsed", elapsed.Round(time.Minute))
+			if err := s.writeOffHours(ctx); err != nil {
+				return err
+			}
+			state.SongStartedAt = now
+			return s.db.Save(&state).Error
+		}
+		return nil
+	}
+
 	remaining := time.Duration(state.CurrentSong.DurationSecs)*time.Second - elapsed
 
 	currentBlock, err := block.Current(s.db, now)
@@ -281,6 +306,17 @@ func (s *Scheduler) saveState(blockID, songID uint, startedAt time.Time) error {
 		ID:             1,
 		CurrentBlockID: blockID,
 		CurrentSongID:  songID,
+		SongStartedAt:  startedAt,
+	}).Error
+}
+
+// saveFallbackState records that we are playing the fallback video.
+// CurrentSongID=0 is the sentinel for fallback mode; tick re-queues every 45 min.
+func (s *Scheduler) saveFallbackState(blockID uint, startedAt time.Time) error {
+	return s.db.Save(&db.StreamState{
+		ID:             1,
+		CurrentBlockID: blockID,
+		CurrentSongID:  0,
 		SongStartedAt:  startedAt,
 	}).Error
 }
