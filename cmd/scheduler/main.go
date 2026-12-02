@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
 	"log/slog"
-	"mime"
-	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -85,14 +82,7 @@ func main() {
 		ffmpeg.Run(ctx, sched.NextURL)
 	}()
 
-	// 2. HTTP file server
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		runHTTP(ctx, hlsDir)
-	}()
-
-	// 3. HLS segment watcher (diagnostic)
+	// 2. HLS segment watcher (diagnostic)
 	go ffmpeg.WatchSegments(ctx)
 
 	// 4. Scheduler tick loop (state tracking + heartbeats)
@@ -109,33 +99,6 @@ func main() {
 	slog.Info("shutdown complete")
 }
 
-func runHTTP(ctx context.Context, hlsDir string) {
-	mime.AddExtensionType(".m3u8", "application/vnd.apple.mpegurl")
-	mime.AddExtensionType(".ts", "video/mp2t")
-
-	fs := http.FileServer(http.Dir(hlsDir))
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Cache-Control", "no-cache")
-		fs.ServeHTTP(w, r)
-	})
-
-	srv := &http.Server{Addr: ":" + getEnv("PORT", "80"), Handler: mux}
-
-	go func() {
-		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(shutCtx)
-	}()
-
-	port := getEnv("PORT", "80")
-	slog.Info("HTTP server listening", "addr", ":"+port, "dir", hlsDir)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		slog.Error("HTTP server exited", "err", err)
-	}
-}
 
 func newS3Client() *s3.Client {
 	accountID := mustEnv("R2_ACCOUNT_ID")

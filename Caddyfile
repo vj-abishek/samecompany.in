@@ -1,5 +1,17 @@
 :80 {
-	root * /tmp/hls
-	file_server
 	header Access-Control-Allow-Origin *
+	header Cache-Control no-cache
+
+	# HLS segments and playlist from the FFmpeg output dir
+	@hls path *.m3u8 *.ts
+	handle @hls {
+		root * /tmp/hls
+		file_server
+	}
+
+	# Everything else (player UI) from the static bundle
+	handle {
+		root * /app/static
+		file_server
+	}
 }
