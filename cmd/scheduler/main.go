@@ -96,6 +96,9 @@ func main() {
 		runHTTP(ctx, hlsDir)
 	}()
 
+	// 3a. HLS segment watcher (diagnostic)
+	go ffmpeg.WatchSegments(ctx)
+
 	// 3. Scheduler
 	wg.Add(1)
 	go func() {
@@ -123,7 +126,7 @@ func runHTTP(ctx context.Context, hlsDir string) {
 		fs.ServeHTTP(w, r)
 	})
 
-	srv := &http.Server{Addr: ":80", Handler: mux}
+	srv := &http.Server{Addr: ":" + getEnv("PORT", "80"), Handler: mux}
 
 	go func() {
 		<-ctx.Done()
