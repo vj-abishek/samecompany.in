@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -45,20 +46,26 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 			continue
 		}
 
-		slog.Info("starting ffmpeg")
+		// Epoch-based start number ensures segments are globally unique and
+		// monotonically increasing across FFmpeg restarts. Combined with
+		// append_list this keeps the HLS playlist continuous — no gap/buffering
+		// between songs.
+		startNum := strconv.FormatInt(time.Now().Unix()/6, 10)
+		slog.Info("starting ffmpeg", "start_number", startNum)
 		cmd := exec.CommandContext(ctx,
 			"ffmpeg",
 			"-loglevel", "info",
 			"-re",
 			"-protocol_whitelist", "file,http,https,tcp,tls,crypto",
 			"-i", url,
-			"-c:v", "copy",
 			"-c:a", "copy",
+			"-vn",
 			"-f", "hls",
 			"-hls_time", "6",
 			"-hls_list_size", "10",
-			"-hls_flags", "delete_segments+independent_segments",
-			"-hls_segment_filename", f.hlsDir+"/seg%03d.ts",
+			"-hls_flags", "append_list+delete_segments+independent_segments",
+			"-start_number", startNum,
+			"-hls_segment_filename", f.hlsDir+"/seg%d.ts",
 			f.hlsDir+"/playlist.m3u8",
 		)
 		cmd.Stdout = os.Stdout
