@@ -1,5 +1,5 @@
 :80 {
-    root * /tmp/hls
-    file_server
-    header Access-Control-Allow-Origin *
+	root * /tmp/hls
+	file_server
+	header Access-Control-Allow-Origin *
 }
