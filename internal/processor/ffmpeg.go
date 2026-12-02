@@ -10,12 +10,23 @@ import (
 )
 
 type FFmpeg struct {
-	fifoPath string
-	hlsDir   string
+	fifoPath  string
+	hlsDir    string
+	restartCh chan struct{}
 }
 
 func New(fifoPath, hlsDir string) *FFmpeg {
-	return &FFmpeg{fifoPath: fifoPath, hlsDir: hlsDir}
+	return &FFmpeg{
+		fifoPath:  fifoPath,
+		hlsDir:    hlsDir,
+		restartCh: make(chan struct{}, 1),
+	}
+}
+
+// RestartNotify returns a channel that fires before each FFmpeg restart.
+// The scheduler uses this to re-send the ffconcat header on the new FIFO.
+func (f *FFmpeg) RestartNotify() <-chan struct{} {
+	return f.restartCh
 }
 
 func (f *FFmpeg) CreateFIFO() error {
@@ -69,6 +80,12 @@ func (f *FFmpeg) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(2 * time.Second):
+		}
+
+		// Signal the scheduler to re-init the FIFO before the new instance starts.
+		select {
+		case f.restartCh <- struct{}{}:
+		default:
 		}
 	}
 }

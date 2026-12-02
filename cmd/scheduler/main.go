@@ -99,7 +99,7 @@ func main() {
 	go func() {
 		defer wg.Done()
 		sched := scheduler.New(database, s3c, bucket, fifoPath, fallback)
-		if err := sched.Run(ctx); err != nil {
+		if err := sched.Run(ctx, ffmpeg.RestartNotify()); err != nil {
 			slog.Error("scheduler error", "err", err)
 		}
 	}()

@@ -43,19 +43,11 @@ type songWithWeight struct {
 	weight int
 }
 
-func (s *Scheduler) Run(ctx context.Context) error {
-	// Open the FIFO for writing — blocks until FFmpeg opens the read end.
-	// Keeping it open prevents FFmpeg from seeing EOF between songs.
-	f, err := os.OpenFile(s.fifo, os.O_WRONLY, os.ModeNamedPipe)
-	if err != nil {
-		return fmt.Errorf("open fifo: %w", err)
+func (s *Scheduler) Run(ctx context.Context, restartCh <-chan struct{}) error {
+	if err := s.openFIFO(ctx); err != nil {
+		return err
 	}
-	s.fifoW = f
 	defer s.fifoW.Close()
-
-	if _, err := fmt.Fprintln(s.fifoW, "ffconcat version 1.0"); err != nil {
-		return fmt.Errorf("write fifo header: %w", err)
-	}
 
 	if err := s.boot(ctx); err != nil {
 		return fmt.Errorf("boot: %w", err)
@@ -72,8 +64,51 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			if err := s.tick(ctx); err != nil {
 				slog.Error("scheduler tick error", "err", err)
 			}
+		case <-restartCh:
+			if err := s.reinitFIFO(ctx); err != nil {
+				slog.Error("fifo reinit error", "err", err)
+			}
 		}
 	}
+}
+
+// openFIFO opens the FIFO for writing (blocks until FFmpeg opens the read end)
+// and writes the ffconcat header.
+func (s *Scheduler) openFIFO(ctx context.Context) error {
+	f, err := os.OpenFile(s.fifo, os.O_WRONLY, os.ModeNamedPipe)
+	if err != nil {
+		return fmt.Errorf("open fifo: %w", err)
+	}
+	s.fifoW = f
+	if _, err := fmt.Fprintln(s.fifoW, "ffconcat version 1.0"); err != nil {
+		return fmt.Errorf("write fifo header: %w", err)
+	}
+	return nil
+}
+
+// reinitFIFO is called after FFmpeg restarts. It re-opens the FIFO write end,
+// re-sends the ffconcat header, and re-queues the current song or fallback.
+func (s *Scheduler) reinitFIFO(ctx context.Context) error {
+	slog.Info("FFmpeg restarted — re-initializing FIFO")
+	s.fifoW.Close()
+	s.fifoW = nil
+
+	if err := s.openFIFO(ctx); err != nil {
+		return err
+	}
+
+	var state db.StreamState
+	if err := s.db.Preload("CurrentSong").First(&state, 1).Error; err != nil {
+		return s.writeOffHours(ctx)
+	}
+	if state.CurrentSongID == 0 {
+		return s.writeOffHours(ctx)
+	}
+	url, err := r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
+	if err != nil {
+		return err
+	}
+	return s.writeToFIFO(url)
 }
 
 func (s *Scheduler) boot(ctx context.Context) error {
