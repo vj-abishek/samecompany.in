@@ -276,18 +276,22 @@ func (s *Scheduler) emitHeartbeat(now time.Time, info any) {
 }
 
 func (s *Scheduler) pickSong(blockID uint) (*db.Song, error) {
-	songs, err := s.eligibleSongs(blockID, 3*time.Hour)
+	// Count how many songs are in this block
+	var total int64
+	s.db.Table("block_songs").Where("block_id = ?", blockID).Count(&total)
+	if total == 0 {
+		return nil, fmt.Errorf("no songs in block %d", blockID)
+	}
+
+	// Exclude the last (total-1) songs played from this block so we cycle
+	// through all songs before any repeats.
+	exclude := int(total) - 1
+	songs, err := s.eligibleSongs(blockID, exclude)
 	if err != nil {
 		return nil, err
 	}
 	if len(songs) == 0 {
-		songs, err = s.eligibleSongs(blockID, time.Hour)
-		if err != nil {
-			return nil, err
-		}
-	}
-	// Pool too small to satisfy recency window — play anything in the block
-	if len(songs) == 0 {
+		// Whole cycle done — start over with no exclusions
 		songs, err = s.eligibleSongs(blockID, 0)
 		if err != nil {
 			return nil, err
@@ -300,12 +304,15 @@ func (s *Scheduler) pickSong(blockID uint) (*db.Song, error) {
 	return &picked.song, nil
 }
 
-func (s *Scheduler) eligibleSongs(blockID uint, window time.Duration) ([]songWithWeight, error) {
+// eligibleSongs returns songs in blockID excluding the last `excludeN` played ones.
+// Pass 0 to skip exclusion entirely (full cycle reset).
+func (s *Scheduler) eligibleSongs(blockID uint, excludeN int) ([]songWithWeight, error) {
 	var recentIDs []uint
-	if window > 0 {
-		cutoff := time.Now().Add(-window)
+	if excludeN > 0 {
 		s.db.Model(&db.PlayHistory{}).
-			Where("played_at > ?", cutoff).
+			Select("song_id").
+			Order("played_at desc").
+			Limit(excludeN).
 			Pluck("song_id", &recentIDs)
 	}
 
