@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
-	"os"
-	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -20,23 +18,18 @@ import (
 
 type Scheduler struct {
 	db            *gorm.DB
-	s3Client      *s3.Client
 	presign       *s3.PresignClient
 	bucket        string
-	fifo          string
 	fallback      string
-	fifoW         *os.File // kept open for the lifetime of the scheduler
 	lastHeartbeat time.Time
 	lastBlockName string
 }
 
-func New(database *gorm.DB, s3c *s3.Client, bucket, fifoPath, fallbackKey string) *Scheduler {
+func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey string) *Scheduler {
 	return &Scheduler{
 		db:       database,
-		s3Client: s3c,
 		presign:  s3.NewPresignClient(s3c),
 		bucket:   bucket,
-		fifo:     fifoPath,
 		fallback: fallbackKey,
 	}
 }
@@ -46,19 +39,19 @@ type songWithWeight struct {
 	weight int
 }
 
-func (s *Scheduler) Run(ctx context.Context, restartCh <-chan struct{}) error {
-	if err := s.openFIFO(ctx); err != nil {
-		return err
+// Run ticks every second to track state and emit heartbeats.
+// Song URL selection happens in NextURL, called by the FFmpeg loop.
+func (s *Scheduler) Run(ctx context.Context) error {
+	now := time.Now()
+	currentBlock, err := block.Current(s.db, now)
+	if err != nil {
+		return fmt.Errorf("resolve block: %w", err)
 	}
-	defer s.fifoW.Close()
-
-	if err := s.boot(ctx); err != nil {
-		return fmt.Errorf("boot: %w", err)
-	}
+	s.lastBlockName = currentBlock.Name
+	slog.Info("scheduler started", "block", currentBlock.Name, "off_hours", currentBlock.IsOffHours)
 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
@@ -67,150 +60,81 @@ func (s *Scheduler) Run(ctx context.Context, restartCh <-chan struct{}) error {
 			if err := s.tick(ctx); err != nil {
 				slog.Error("scheduler tick error", "err", err)
 			}
-		case <-restartCh:
-			if err := s.reinitFIFO(ctx); err != nil {
-				slog.Error("fifo reinit error", "err", err)
-			}
 		}
 	}
 }
 
-// openFIFO opens the FIFO for writing and writes the ffconcat header.
-// It polls with O_NONBLOCK so ctx cancellation is always respected.
-func (s *Scheduler) openFIFO(ctx context.Context) error {
-	slog.Info("waiting for FFmpeg to open FIFO read end", "path", s.fifo)
-	for {
-		f, err := os.OpenFile(s.fifo, os.O_WRONLY|syscall.O_NONBLOCK, os.ModeNamedPipe)
-		if err == nil {
-			s.fifoW = f
-			break
-		}
-		if !errors.Is(err, syscall.ENXIO) {
-			return fmt.Errorf("open fifo: %w", err)
-		}
-		// No reader yet — wait a bit, then retry
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	slog.Info("FIFO open — writing concat header")
-	if _, err := fmt.Fprintln(s.fifoW, "ffconcat version 1.0"); err != nil {
-		return fmt.Errorf("write fifo header: %w", err)
-	}
-	return nil
-}
-
-// reinitFIFO is called after FFmpeg restarts. It re-opens the FIFO write end,
-// re-sends the ffconcat header, and re-queues the current song or fallback.
-func (s *Scheduler) reinitFIFO(ctx context.Context) error {
-	slog.Info("FFmpeg restarted — re-initializing FIFO")
-	s.fifoW.Close()
-	s.fifoW = nil
-
-	if err := s.openFIFO(ctx); err != nil {
-		return err
-	}
-
-	var state db.StreamState
-	if err := s.db.Preload("CurrentSong").First(&state, 1).Error; err != nil {
-		return s.writeOffHours(ctx)
-	}
-	if state.CurrentSongID == 0 {
-		return s.writeOffHours(ctx)
-	}
-	url, err := r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
-	if err != nil {
-		return err
-	}
-	return s.writeToFIFO(url)
-}
-
-func (s *Scheduler) boot(ctx context.Context) error {
+// NextURL is called by the FFmpeg loop each time it needs a song to play.
+// It reads DB state, advances to the next song if the current one is done,
+// and returns a fresh presigned URL.
+func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 	now := time.Now()
 
 	currentBlock, err := block.Current(s.db, now)
 	if err != nil {
-		return fmt.Errorf("resolve block: %w", err)
-	}
-
-	s.lastBlockName = currentBlock.Name
-	slog.Info("boot", "block", currentBlock.Name, "off_hours", currentBlock.IsOffHours)
-
-	var state db.StreamState
-	stateErr := s.db.Preload("CurrentSong").Preload("CurrentBlock").First(&state, 1).Error
-
-	if stateErr != nil {
-		slog.Info("no prior state — starting fresh")
-		return s.startFresh(ctx, currentBlock, now)
+		return "", fmt.Errorf("resolve block: %w", err)
 	}
 
 	if currentBlock.IsOffHours {
-		slog.Info("off-hours block active — playing fallback", "file", s.fallback)
-		return s.writeOffHours(ctx)
+		slog.Info("queuing fallback (off-hours)", "r2_key", s.fallback)
+		return r2.PresignURL(ctx, s.presign, s.bucket, s.fallback)
+	}
+
+	var state db.StreamState
+	stateErr := s.db.Preload("CurrentSong").Preload("NextSong").First(&state, 1).Error
+
+	if stateErr != nil {
+		slog.Info("no prior state — starting fresh")
+		return s.startFreshURL(ctx, currentBlock, now)
 	}
 
 	elapsed := now.Sub(state.SongStartedAt)
 	duration := time.Duration(state.CurrentSong.DurationSecs) * time.Second
-	remaining := duration - elapsed
 
-	if elapsed < duration {
-		slog.Info("resuming song in progress",
-			"song", state.CurrentSong.Title,
-			"artist", state.CurrentSong.Artist,
-			"remaining", remaining.Round(time.Second),
-		)
-		url, err := r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
-		if err != nil {
-			return err
+	// Advance to next song if current is done
+	if state.CurrentSongID == 0 || elapsed >= duration {
+		if state.NextSongID != nil {
+			var nextSong db.Song
+			if err := s.db.First(&nextSong, *state.NextSongID).Error; err != nil {
+				return s.startFreshURL(ctx, currentBlock, now)
+			}
+			if state.CurrentSongID != 0 {
+				s.db.Create(&db.PlayHistory{SongID: state.CurrentSongID, PlayedAt: now})
+			}
+			state.CurrentSong = nextSong
+			state.CurrentSongID = nextSong.ID
+			state.SongStartedAt = now
+			state.NextSongID = nil
+			state.NextSong = nil
+			state.CurrentBlockID = currentBlock.ID
+			s.db.Save(&state)
+			dur := time.Duration(nextSong.DurationSecs) * time.Second
+			slog.Info("now playing", "song", nextSong.Title, "artist", nextSong.Artist, "block", currentBlock.Name, "duration", dur.Round(time.Second))
+		} else {
+			return s.startFreshURL(ctx, currentBlock, now)
 		}
-		return s.writeToFIFO(url)
 	}
 
-	slog.Info("previous song already finished — starting fresh")
-	return s.startFresh(ctx, currentBlock, now)
+	slog.Info("queuing to FFmpeg", "song", state.CurrentSong.Title, "artist", state.CurrentSong.Artist, "r2_key", state.CurrentSong.R2Key)
+	return r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
 }
 
-func (s *Scheduler) startFresh(ctx context.Context, blk *db.Block, now time.Time) error {
-	if blk.IsOffHours {
-		slog.Info("playing fallback (off-hours)", "block", blk.Name, "file", s.fallback)
-		if err := s.writeOffHours(ctx); err != nil {
-			return err
-		}
-		return s.saveFallbackState(blk.ID, now)
-	}
-
+func (s *Scheduler) startFreshURL(ctx context.Context, blk *db.Block, now time.Time) (string, error) {
 	song, err := s.pickSong(blk.ID)
 	if err != nil {
-		slog.Warn("no songs in block — playing fallback",
-			"block", blk.Name,
-			"file", s.fallback,
-		)
-		if err := s.writeOffHours(ctx); err != nil {
-			return err
+		slog.Warn("no songs in block — playing fallback", "block", blk.Name)
+		if saveErr := s.saveFallbackState(blk.ID, now); saveErr != nil {
+			slog.Error("saveFallbackState", "err", saveErr)
 		}
-		return s.saveFallbackState(blk.ID, now)
+		return r2.PresignURL(ctx, s.presign, s.bucket, s.fallback)
 	}
 
 	dur := time.Duration(song.DurationSecs) * time.Second
-	slog.Info("now playing",
-		"song", song.Title,
-		"artist", song.Artist,
-		"block", blk.Name,
-		"duration", dur.Round(time.Second),
-	)
-
-	url, err := r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
-	if err != nil {
-		return err
+	slog.Info("now playing", "song", song.Title, "artist", song.Artist, "block", blk.Name, "duration", dur.Round(time.Second))
+	if saveErr := s.saveState(blk.ID, song.ID, now); saveErr != nil {
+		slog.Error("saveState", "err", saveErr)
 	}
-
-	if err := s.writeToFIFO(url); err != nil {
-		return err
-	}
-
-	return s.saveState(blk.ID, song.ID, now)
+	return r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
 }
 
 func (s *Scheduler) tick(ctx context.Context) error {
@@ -230,13 +154,12 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		return err
 	}
 
-	// Log block changes
 	if currentBlock.Name != s.lastBlockName {
 		slog.Info("block changed", "from", s.lastBlockName, "to", currentBlock.Name, "off_hours", currentBlock.IsOffHours)
 		s.lastBlockName = currentBlock.Name
 	}
 
-	// Fallback mode (CurrentSongID=0)
+	// Fallback mode
 	if state.CurrentSongID == 0 {
 		s.emitHeartbeat(now, heartbeatFallback{
 			file:    s.fallback,
@@ -244,15 +167,6 @@ func (s *Scheduler) tick(ctx context.Context) error {
 			elapsed: elapsed,
 			requeue: 45*time.Minute - elapsed,
 		})
-
-		if elapsed >= 45*time.Minute {
-			slog.Info("re-queuing fallback", "file", s.fallback, "block", currentBlock.Name)
-			if err := s.writeOffHours(ctx); err != nil {
-				return err
-			}
-			state.SongStartedAt = now
-			return s.db.Save(&state).Error
-		}
 		return nil
 	}
 
@@ -271,57 +185,36 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		return nil
 	}
 
-	// Pre-pick next song 30s before current ends
+	// Pre-pick next song 30s before current ends (save to DB only — NextURL will queue it)
 	if remaining <= 30*time.Second && state.NextSongID == nil {
 		next, err := s.pickSong(currentBlock.ID)
 		if err != nil {
-			slog.Warn("block exhausted — queuing fallback", "block", currentBlock.Name, "file", s.fallback)
-			return s.writeOffHours(ctx)
+			slog.Warn("block exhausted — fallback will play next", "block", currentBlock.Name)
+			return nil
 		}
-
-		url, err := r2.PresignURL(ctx, s.presign, s.bucket, next.R2Key)
-		if err != nil {
-			return err
-		}
-		if err := s.writeToFIFO(url); err != nil {
-			return err
-		}
-
 		state.NextSongID = &next.ID
 		if err := s.db.Save(&state).Error; err != nil {
 			return err
 		}
-		slog.Info("next up",
-			"song", next.Title,
-			"artist", next.Artist,
-			"in", remaining.Round(time.Second),
-		)
+		slog.Info("next up", "song", next.Title, "artist", next.Artist, "in", remaining.Round(time.Second))
 	}
 
-	// Promote next to current when time is up
+	// Update current song in DB when it's done (NextURL also does this, but keeping
+	// DB in sync helps heartbeats show the right song)
 	if remaining <= 0 && state.NextSongID != nil {
 		s.db.Create(&db.PlayHistory{SongID: state.CurrentSongID, PlayedAt: now})
-
 		var nextSong db.Song
 		s.db.First(&nextSong, *state.NextSongID)
-
 		state.CurrentSongID = *state.NextSongID
 		state.SongStartedAt = now
 		state.NextSongID = nil
 		state.NextSong = nil
 		state.CurrentBlockID = currentBlock.ID
-
 		if err := s.db.Save(&state).Error; err != nil {
 			return err
 		}
-
 		dur := time.Duration(nextSong.DurationSecs) * time.Second
-		slog.Info("now playing",
-			"song", nextSong.Title,
-			"artist", nextSong.Artist,
-			"block", currentBlock.Name,
-			"duration", dur.Round(time.Second),
-		)
+		slog.Info("now playing", "song", nextSong.Title, "artist", nextSong.Artist, "block", currentBlock.Name, "duration", dur.Round(time.Second))
 	}
 
 	return nil
@@ -448,19 +341,6 @@ func weightedPick(songs []songWithWeight) songWithWeight {
 	return songs[len(songs)-1]
 }
 
-func (s *Scheduler) writeOffHours(ctx context.Context) error {
-	url, err := r2.PresignURL(ctx, s.presign, s.bucket, s.fallback)
-	if err != nil {
-		return fmt.Errorf("presign fallback %s: %w", s.fallback, err)
-	}
-	return s.writeToFIFO(url)
-}
-
-func (s *Scheduler) writeToFIFO(url string) error {
-	_, err := fmt.Fprintf(s.fifoW, "file '%s'\n", url)
-	return err
-}
-
 func (s *Scheduler) saveState(blockID, songID uint, startedAt time.Time) error {
 	return s.db.Save(&db.StreamState{
 		ID:             1,
@@ -470,8 +350,6 @@ func (s *Scheduler) saveState(blockID, songID uint, startedAt time.Time) error {
 	}).Error
 }
 
-// saveFallbackState records that we are playing the fallback video.
-// CurrentSongID=0 is the sentinel for fallback mode; tick re-queues every 45 min.
 func (s *Scheduler) saveFallbackState(blockID uint, startedAt time.Time) error {
 	return s.db.Save(&db.StreamState{
 		ID:             1,

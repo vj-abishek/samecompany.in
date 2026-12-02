@@ -65,28 +65,24 @@ func main() {
 	slog.Info("database ready", "path", dbPath)
 
 	hlsDir := getEnv("HLS_DIR", "/tmp/hls")
-	fifoPath := getEnv("FIFO_PATH", "/tmp/playlist.fifo")
 	bucket := mustEnv("R2_BUCKET_NAME")
 	fallback := mustEnv("FALLBACK_R2_KEY")
 
 	s3c := newS3Client()
 
-	ffmpeg := processor.New(fifoPath, hlsDir)
-	if err := ffmpeg.CreateFIFO(); err != nil {
-		log.Fatalf("create fifo: %v", err)
-	}
-	slog.Info("FIFO created", "path", fifoPath)
+	sched := scheduler.New(database, s3c, bucket, fallback)
+	ffmpeg := processor.New(hlsDir)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
 	var wg sync.WaitGroup
 
-	// 1. FFmpeg
+	// 1. FFmpeg: runs one song per invocation, calls sched.NextURL for each
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ffmpeg.Run(ctx)
+		ffmpeg.Run(ctx, sched.NextURL)
 	}()
 
 	// 2. HTTP file server
@@ -96,15 +92,14 @@ func main() {
 		runHTTP(ctx, hlsDir)
 	}()
 
-	// 3a. HLS segment watcher (diagnostic)
+	// 3. HLS segment watcher (diagnostic)
 	go ffmpeg.WatchSegments(ctx)
 
-	// 3. Scheduler
+	// 4. Scheduler tick loop (state tracking + heartbeats)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		sched := scheduler.New(database, s3c, bucket, fifoPath, fallback)
-		if err := sched.Run(ctx, ffmpeg.RestartNotify()); err != nil {
+		if err := sched.Run(ctx); err != nil {
 			slog.Error("scheduler error", "err", err)
 		}
 	}()
@@ -135,7 +130,8 @@ func runHTTP(ctx context.Context, hlsDir string) {
 		srv.Shutdown(shutCtx)
 	}()
 
-	slog.Info("HTTP server listening", "addr", ":80", "dir", hlsDir)
+	port := getEnv("PORT", "80")
+	slog.Info("HTTP server listening", "addr", ":"+port, "dir", hlsDir)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("HTTP server exited", "err", err)
 	}

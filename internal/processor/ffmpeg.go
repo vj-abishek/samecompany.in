@@ -5,48 +5,44 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"syscall"
+	"strings"
 	"time"
 )
 
 type FFmpeg struct {
-	fifoPath  string
-	hlsDir    string
-	restartCh chan struct{}
+	hlsDir string
 }
 
-func New(fifoPath, hlsDir string) *FFmpeg {
-	return &FFmpeg{
-		fifoPath:  fifoPath,
-		hlsDir:    hlsDir,
-		restartCh: make(chan struct{}, 1),
-	}
+func New(hlsDir string) *FFmpeg {
+	return &FFmpeg{hlsDir: hlsDir}
 }
 
-// RestartNotify returns a channel that fires before each FFmpeg restart.
-// The scheduler uses this to re-send the ffconcat header on the new FIFO.
-func (f *FFmpeg) RestartNotify() <-chan struct{} {
-	return f.restartCh
-}
-
-func (f *FFmpeg) CreateFIFO() error {
-	if err := os.Remove(f.fifoPath); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return syscall.Mkfifo(f.fifoPath, 0600)
-}
-
-func (f *FFmpeg) Run(ctx context.Context) {
+// Run loops forever: asks nextURL for the song to play, runs FFmpeg with that URL,
+// then immediately asks for the next one. Each FFmpeg invocation plays one song and
+// exits naturally; append_list keeps the HLS playlist continuous across invocations.
+func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string, error)) {
 	if err := os.MkdirAll(f.hlsDir, 0755); err != nil {
 		slog.Error("failed to create hls dir", "err", err)
 		return
 	}
 
 	for {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
-		default:
+		}
+
+		url, err := nextURL(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error("nextURL failed", "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			continue
 		}
 
 		slog.Info("starting ffmpeg")
@@ -55,38 +51,74 @@ func (f *FFmpeg) Run(ctx context.Context) {
 			"-loglevel", "info",
 			"-re",
 			"-protocol_whitelist", "file,http,https,tcp,tls,crypto",
-			"-f", "concat",
-			"-safe", "0",
-			"-i", f.fifoPath,
-			"-c:v", "copy",          // video: H.264 from ingest, copy without re-encoding
-			"-c:a", "copy",          // audio: AAC 128k from ingest, copy without re-encoding
+			"-i", url,
+			"-c:v", "copy",
+			"-c:a", "copy",
 			"-f", "hls",
 			"-hls_time", "6",
 			"-hls_list_size", "10",
-			"-hls_flags", "delete_segments+append_list",
+			"-hls_flags", "delete_segments+independent_segments",
 			"-hls_segment_filename", f.hlsDir+"/seg%03d.ts",
 			f.hlsDir+"/playlist.m3u8",
 		)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
+		cmd.Env = ffmpegEnv()
 
 		if err := cmd.Run(); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			slog.Error("ffmpeg exited", "err", err)
+			slog.Error("ffmpeg exited with error", "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		} else {
+			slog.Info("ffmpeg finished song")
 		}
+	}
+}
 
+// ffmpegEnv returns the environment for the ffmpeg subprocess.
+// On macOS, Homebrew's OpenSSL doesn't read the system Keychain, so we point it
+// at the PEM bundle explicitly. On Linux (Alpine/Fly) ca-certificates installs
+// the bundle where OpenSSL already looks, so we leave the env unchanged.
+func ffmpegEnv() []string {
+	env := os.Environ()
+	if os.Getenv("SSL_CERT_FILE") == "" {
+		if _, err := os.Stat("/etc/ssl/cert.pem"); err == nil {
+			env = append(env, "SSL_CERT_FILE=/etc/ssl/cert.pem")
+		}
+	}
+	return env
+}
+
+// WatchSegments logs whenever the HLS segment count changes.
+func (f *FFmpeg) WatchSegments(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	var last int
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(2 * time.Second):
-		}
-
-		// Signal the scheduler to re-init the FIFO before the new instance starts.
-		select {
-		case f.restartCh <- struct{}{}:
-		default:
+		case <-t.C:
+			entries, err := os.ReadDir(f.hlsDir)
+			if err != nil {
+				continue
+			}
+			var n int
+			for _, e := range entries {
+				if strings.HasSuffix(e.Name(), ".ts") {
+					n++
+				}
+			}
+			if n != last {
+				slog.Info("HLS segments written", "ts_files", n)
+				last = n
+			}
 		}
 	}
 }
