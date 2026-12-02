@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"log/slog"
+	"mime"
+	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -87,11 +89,11 @@ func main() {
 		ffmpeg.Run(ctx)
 	}()
 
-	// 2. Caddy
+	// 2. HTTP file server
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		runCaddy(ctx)
+		runHTTP(ctx, hlsDir)
 	}()
 
 	// 3. Scheduler
@@ -109,12 +111,30 @@ func main() {
 	slog.Info("shutdown complete")
 }
 
-func runCaddy(ctx context.Context) {
-	cmd := exec.CommandContext(ctx, "caddy", "run", "--config", "/app/Caddyfile")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil && ctx.Err() == nil {
-		slog.Error("caddy exited", "err", err)
+func runHTTP(ctx context.Context, hlsDir string) {
+	mime.AddExtensionType(".m3u8", "application/vnd.apple.mpegurl")
+	mime.AddExtensionType(".ts", "video/mp2t")
+
+	fs := http.FileServer(http.Dir(hlsDir))
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Cache-Control", "no-cache")
+		fs.ServeHTTP(w, r)
+	})
+
+	srv := &http.Server{Addr: ":80", Handler: mux}
+
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shutCtx)
+	}()
+
+	slog.Info("HTTP server listening", "addr", ":80", "dir", hlsDir)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("HTTP server exited", "err", err)
 	}
 }
 
