@@ -286,6 +286,13 @@ func (s *Scheduler) pickSong(blockID uint) (*db.Song, error) {
 			return nil, err
 		}
 	}
+	// Pool too small to satisfy recency window — play anything in the block
+	if len(songs) == 0 {
+		songs, err = s.eligibleSongs(blockID, 0)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if len(songs) == 0 {
 		return nil, fmt.Errorf("no songs available for block %d", blockID)
 	}
@@ -294,12 +301,13 @@ func (s *Scheduler) pickSong(blockID uint) (*db.Song, error) {
 }
 
 func (s *Scheduler) eligibleSongs(blockID uint, window time.Duration) ([]songWithWeight, error) {
-	cutoff := time.Now().Add(-window)
-
 	var recentIDs []uint
-	s.db.Model(&db.PlayHistory{}).
-		Where("played_at > ?", cutoff).
-		Pluck("song_id", &recentIDs)
+	if window > 0 {
+		cutoff := time.Now().Add(-window)
+		s.db.Model(&db.PlayHistory{}).
+			Where("played_at > ?", cutoff).
+			Pluck("song_id", &recentIDs)
+	}
 
 	var rows []struct {
 		SongID uint
