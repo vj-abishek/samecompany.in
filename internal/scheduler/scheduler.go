@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -74,14 +75,27 @@ func (s *Scheduler) Run(ctx context.Context, restartCh <-chan struct{}) error {
 	}
 }
 
-// openFIFO opens the FIFO for writing (blocks until FFmpeg opens the read end)
-// and writes the ffconcat header.
+// openFIFO opens the FIFO for writing and writes the ffconcat header.
+// It polls with O_NONBLOCK so ctx cancellation is always respected.
 func (s *Scheduler) openFIFO(ctx context.Context) error {
-	f, err := os.OpenFile(s.fifo, os.O_WRONLY, os.ModeNamedPipe)
-	if err != nil {
-		return fmt.Errorf("open fifo: %w", err)
+	slog.Info("waiting for FFmpeg to open FIFO read end", "path", s.fifo)
+	for {
+		f, err := os.OpenFile(s.fifo, os.O_WRONLY|syscall.O_NONBLOCK, os.ModeNamedPipe)
+		if err == nil {
+			s.fifoW = f
+			break
+		}
+		if !errors.Is(err, syscall.ENXIO) {
+			return fmt.Errorf("open fifo: %w", err)
+		}
+		// No reader yet — wait a bit, then retry
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	s.fifoW = f
+	slog.Info("FIFO open — writing concat header")
 	if _, err := fmt.Fprintln(s.fifoW, "ffconcat version 1.0"); err != nil {
 		return fmt.Errorf("write fifo header: %w", err)
 	}
