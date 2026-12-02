@@ -10,31 +10,44 @@
 
   :root {
     --plyr-color-main: #e63946;
-    --plyr-video-controls-background: linear-gradient(transparent, #000);
     --plyr-range-fill-background: #e63946;
+    --plyr-video-controls-background: linear-gradient(transparent, rgba(0,0,0,0.85));
+    --plyr-control-spacing: 16px;
   }
 
-  body {
-    min-height: 100dvh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #0a0a0a;
-    font-family: system-ui, -apple-system, sans-serif;
-    color: #fff;
-  }
-
-  .card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1rem;
+  html, body {
     width: 100%;
-    max-width: 560px;
-    padding: 1rem;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+    font-family: system-ui, -apple-system, sans-serif;
   }
 
-  .live {
+  /* Make Plyr fill the full viewport */
+  .plyr,
+  .plyr__video-wrapper,
+  .plyr video {
+    width: 100vw !important;
+    height: 100vh !important;
+    display: block;
+  }
+
+  .plyr video {
+    object-fit: cover;
+  }
+
+  /* Overlaid UI elements */
+  #overlay {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  #liveBadge {
+    position: absolute;
+    top: 1.5rem;
+    left: 1.5rem;
     display: flex;
     align-items: center;
     gap: 0.4rem;
@@ -44,61 +57,63 @@
     text-transform: uppercase;
     color: #555;
     transition: color 0.3s;
+    pointer-events: none;
   }
 
-  .live.on { color: #e63946; }
+  #liveBadge.on { color: #e63946; }
 
   .live-dot {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: currentColor;
+    flex-shrink: 0;
   }
 
-  .live.on .live-dot { animation: blink 1.2s ease-in-out infinite; }
+  #liveBadge.on .live-dot { animation: blink 1.2s ease-in-out infinite; }
 
   @keyframes blink {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.2; }
   }
 
-  .player-wrap { width: 100%; }
-
-  /* Unmute prompt shown when muted */
-  .unmute-prompt {
-    margin-top: 1rem;
+  #unmuteBtn {
+    position: absolute;
+    bottom: 5rem;
+    left: 50%;
+    transform: translateX(-50%);
     display: flex;
     align-items: center;
-    justify-content: center;
     gap: 0.5rem;
-    padding: 0.65rem 1.25rem;
-    background: #1a1a1a;
-    border: 1px solid #2a2a2a;
+    padding: 0.65rem 1.5rem;
+    background: rgba(255,255,255,0.1);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.15);
     border-radius: 999px;
-    font-size: 0.85rem;
-    color: #888;
+    font-size: 0.9rem;
+    color: #fff;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
-    width: 100%;
+    pointer-events: all;
+    transition: background 0.15s;
+    white-space: nowrap;
   }
 
-  .unmute-prompt:hover { background: #222; color: #fff; }
-  .unmute-prompt.hidden { display: none; }
+  #unmuteBtn:hover { background: rgba(255,255,255,0.18); }
+  #unmuteBtn.hidden { display: none; }
 </style>
 </head>
 <body>
-<div class="card">
-  <div class="live" id="liveBadge">
-      <span class="live-dot"></span>
-      <span>Connecting</span>
-    </div>
 
-  <div class="player-wrap">
-    <video id="player" controls preload="none" playsinline
-      poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='450'%3E%3Crect width='800' height='450' fill='%230a0a0a'/%3E%3Ctext x='50%25' y='44%25' font-size='72' text-anchor='middle' dominant-baseline='middle'%3E📻%3C/text%3E%3Ctext x='50%25' y='64%25' font-family='system-ui,sans-serif' font-size='20' font-weight='600' letter-spacing='8' fill='%23444' text-anchor='middle'%3ESAME COMPANY RADIO%3C/text%3E%3C/svg%3E"
-    ></video>
-    <button class="unmute-prompt" id="unmuteBtn">🔇 Tap to unmute</button>
+<video id="player" controls preload="none" playsinline
+  poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'%3E%3Crect width='1600' height='900' fill='%230a0a0a'/%3E%3Ctext x='50%25' y='44%25' font-size='120' text-anchor='middle' dominant-baseline='middle'%3E📻%3C/text%3E%3Ctext x='50%25' y='62%25' font-family='system-ui,sans-serif' font-size='28' font-weight='600' letter-spacing='14' fill='%23333' text-anchor='middle'%3ESAME COMPANY RADIO%3C/text%3E%3C/svg%3E"
+></video>
+
+<div id="overlay">
+  <div id="liveBadge">
+    <span class="live-dot"></span>
+    <span id="liveText">Connecting</span>
   </div>
+  <button id="unmuteBtn">🔇 Tap to unmute</button>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
@@ -108,38 +123,37 @@
   const SRC = '/playlist.m3u8';
   const video = document.getElementById('player');
   const liveBadge = document.getElementById('liveBadge');
+  const liveText = document.getElementById('liveText');
   const unmuteBtn = document.getElementById('unmuteBtn');
 
   const player = new Plyr(video, {
-    controls: ['play', 'mute', 'volume'],
+    controls: ['play', 'mute', 'volume', 'fullscreen'],
     autoplay: true,
     muted: true,
     resetOnEnd: false,
-    disableContextMenu: false,
   });
 
   function setLive(on) {
     liveBadge.classList.toggle('on', on);
-    liveBadge.querySelector('span:last-child').textContent = on ? 'Live' : 'Buffering…';
+    liveText.textContent = on ? 'Live' : 'Buffering…';
   }
 
-  function syncUnmuteBtn() {
+  function syncUnmute() {
     unmuteBtn.classList.toggle('hidden', !player.muted);
   }
 
-  // Show/hide unmute prompt based on mute state
-  player.on('volumechange', syncUnmuteBtn);
+  player.on('volumechange', syncUnmute);
 
   unmuteBtn.addEventListener('click', () => {
     player.muted = false;
-    syncUnmuteBtn();
+    syncUnmute();
   });
 
   player.on('playing', () => setLive(true));
   player.on('waiting', () => setLive(false));
   player.on('stalled', () => setLive(false));
 
-  function attachHLS() {
+  player.on('ready', () => {
     if (Hls.isSupported()) {
       const hls = new Hls({ lowLatencyMode: false });
       hls.loadSource(SRC);
@@ -147,20 +161,16 @@
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         video.muted = true;
         player.play();
-        syncUnmuteBtn();
+        syncUnmute();
       });
-      hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) setLive(false);
-      });
+      hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) setLive(false); });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = SRC;
       video.muted = true;
       player.play();
-      syncUnmuteBtn();
+      syncUnmute();
     }
-  }
-
-  player.on('ready', attachHLS);
+  });
 })();
 </script>
 </body>
