@@ -13,7 +13,7 @@ RUN mkdir /out \
 # ── runtime ──────────────────────────────────────────────────────────────────
 FROM alpine:3.20
 
-RUN apk add --no-cache ffmpeg
+RUN apk add --no-cache ffmpeg ca-certificates
 
 WORKDIR /app
 COPY --from=builder /out/scheduler /app/scheduler

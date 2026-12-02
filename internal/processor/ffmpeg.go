@@ -52,14 +52,14 @@ func (f *FFmpeg) Run(ctx context.Context) {
 		slog.Info("starting ffmpeg")
 		cmd := exec.CommandContext(ctx,
 			"ffmpeg",
-			"-loglevel", "info",    // show input/output info and errors; default "warning" hides too much
-			"-re",                   // read input at native playback rate
+			"-loglevel", "info",
+			"-re",
 			"-protocol_whitelist", "file,http,https,tcp,tls,crypto",
 			"-f", "concat",
 			"-safe", "0",
 			"-i", f.fifoPath,
-			"-vn",                   // drop video — audio-only radio stream, no need for H.264 overhead
-			"-c:a", "copy",          // audio is already AAC 128k from ingest, copy without re-encoding
+			"-c:v", "copy",          // video: H.264 from ingest, copy without re-encoding
+			"-c:a", "copy",          // audio: AAC 128k from ingest, copy without re-encoding
 			"-f", "hls",
 			"-hls_time", "6",
 			"-hls_list_size", "10",
