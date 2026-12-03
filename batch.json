@@ -178,5 +178,168 @@
     "language": "instrumental",
     "blocks":   ["flow", "night"],
     "weight":   9
+  },
+
+  {
+    "source":   "youtube",
+    "id":       "PI5GSPzdSPA",
+    "title":    "the songbird and the bookworm",
+    "artist":   "Blue Wednesday",
+    "language": "instrumental",
+    "blocks":   ["flow", "night"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "RkLWlXrosfM",
+    "title":    "the songbird and the bookworm (instrumental)",
+    "artist":   "Blue Wednesday",
+    "language": "instrumental",
+    "blocks":   ["night"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "NndKk_LxQH4",
+    "title":    "until i lose my hearing",
+    "artist":   "Jhove",
+    "language": "instrumental",
+    "blocks":   ["night"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "NWK4DfIUeeM",
+    "title":    "Margarita Sunday",
+    "artist":   "Kainbeats",
+    "language": "instrumental",
+    "blocks":   ["night"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "I6uaY_wjc0o",
+    "title":    "Vibe",
+    "artist":   "Sickflip",
+    "language": "instrumental",
+    "blocks":   ["flow"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "Of_28tkrIHU",
+    "title":    "Thaalam Trip (Instrumental)",
+    "artist":   "Anirudh Ravichander",
+    "language": "instrumental",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "Md1WZl4DBXY",
+    "title":    "Soul of Doctor (Theme)",
+    "artist":   "Anirudh Ravichander",
+    "language": "instrumental",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "4hGFwcQJPH0",
+    "title":    "Kannazhaga (Lofi Flip)",
+    "artist":   "Anirudh Ravichander",
+    "language": "instrumental",
+    "blocks":   ["morning", "flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "O_uaR6XWhm4",
+    "title":    "Guitar Narambugal",
+    "artist":   "Nithin x Shabir Sulthan",
+    "language": "instrumental",
+    "blocks":   ["flow", "night"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "FNLyL1E4iU0",
+    "title":    "Kadhal Sadugudu – Chill Mix",
+    "artist":   "Alvin Bruno",
+    "language": "instrumental",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "o9IvCLOCRHQ",
+    "title":    "Hayyoda (LoFi Flip)",
+    "artist":   "NAVINESH",
+    "language": "instrumental",
+    "blocks":   ["flow", "night"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "cZcs8V2y_J4",
+    "title":    "Unakkul Naane (Lofi Cover)",
+    "artist":   "Sanjit Lucksman",
+    "language": "instrumental",
+    "blocks":   ["morning", "flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "7J7AO29Nd4I",
+    "title":    "Kiliye Kiliye – Afrobeat Mix",
+    "artist":   "The Independeners",
+    "language": "instrumental",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "eZg4vh7lFuo",
+    "title":    "Chillena",
+    "artist":   "Clinton Cerejo",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "4bZ-MAOLbGc",
+    "title":    "Thangamey",
+    "artist":   "Anirudh Ravichander",
+    "language": "tamil",
+    "blocks":   ["morning"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "gB1gPmtDohY",
+    "title":    "Thaarame Thaarame",
+    "artist":   "Anirudh Ravichander",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "EQ783EHQkng",
+    "title":    "Moongil Thottam",
+    "artist":   "A.R. Rahman",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "jxPRbGlXkC0",
+    "title":    "Idhuvum Kadandhu Pogum",
+    "artist":   "Sid Sriram",
+    "language": "tamil",
+    "blocks":   ["flow", "night"],
+    "weight":   8
   }
 ]
