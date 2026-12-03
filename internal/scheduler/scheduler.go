@@ -115,6 +115,14 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 		}
 	}
 
+	// Reset timing so the scheduler stays in sync with this FFmpeg process start.
+	// NextURL is called once per song at FFmpeg startup; without this, a restart
+	// mid-song leaves SongStartedAt stale and cascades into wrong advance timing.
+	state.SongStartedAt = now
+	state.NextSongID = nil
+	if err := s.db.Save(&state).Error; err != nil {
+		slog.Error("reset SongStartedAt", "err", err)
+	}
 	slog.Info("queuing to FFmpeg", "song", state.CurrentSong.Title, "artist", state.CurrentSong.Artist, "r2_key", state.CurrentSong.R2Key)
 	return r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
 }

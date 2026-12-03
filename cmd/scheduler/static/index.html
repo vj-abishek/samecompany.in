@@ -191,15 +191,41 @@
 
   player.on('ready', () => {
     if (Hls.isSupported()) {
-      const hls = new Hls({ lowLatencyMode: false });
-      hls.loadSource(SRC);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        video.muted = true;
-        player.play();
-        syncUnmute();
-      });
-      hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) setLive(false); });
+      let hls = null;
+
+      function attachHls() {
+        if (hls) { hls.destroy(); }
+        hls = new Hls({ lowLatencyMode: false, manifestLoadingMaxRetry: 8, levelLoadingMaxRetry: 8 });
+        hls.loadSource(SRC);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          video.muted = true;
+          player.play();
+          syncUnmute();
+        });
+        hls.on(Hls.Events.ERROR, (_, d) => {
+          if (d.fatal) {
+            setLive(false);
+            setTimeout(attachHls, 4000);
+          }
+        });
+      }
+
+      attachHls();
+
+      // Stall watchdog: if currentTime hasn't moved for 12s while not paused, reload
+      let lastTime = -1, stuckTicks = 0;
+      setInterval(() => {
+        if (video.paused) { lastTime = video.currentTime; stuckTicks = 0; return; }
+        if (video.currentTime === lastTime) {
+          stuckTicks++;
+          if (stuckTicks >= 2) { stuckTicks = 0; setLive(false); attachHls(); }
+        } else {
+          stuckTicks = 0;
+          lastTime = video.currentTime;
+        }
+      }, 6000);
+
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = SRC;
       video.muted = true;
