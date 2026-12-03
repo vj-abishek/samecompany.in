@@ -341,5 +341,158 @@
     "language": "tamil",
     "blocks":   ["flow", "night"],
     "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "LMOShP5dsCw",
+    "title":    "VIP Title Song",
+    "artist":   "Anirudh Ravichander",
+    "language": "instrumental",
+    "blocks":   ["morning", "flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "Ue38w3CZTOw",
+    "title":    "Beat of Master (Instrumental)",
+    "artist":   "Anirudh Ravichander",
+    "language": "instrumental",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "tAWbu17Klv4",
+    "title":    "Dheema (Instrumental)",
+    "artist":   "Daniel Martin",
+    "language": "instrumental",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "1P5BSm_oFJg",
+    "title":    "Snowman",
+    "artist":   "Lofi Girl",
+    "language": "instrumental",
+    "blocks":   ["flow", "night"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "oNpVIgJrKo8",
+    "title":    "Mazhai Kuruvi",
+    "artist":   "A.R. Rahman",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "XYZwp-WAg6I",
+    "title":    "Nenjukkule",
+    "artist":   "A.R. Rahman",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "zQuwbmmpKrU",
+    "title":    "Nallai Allai",
+    "artist":   "A.R. Rahman",
+    "language": "tamil",
+    "blocks":   ["flow", "night"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "DhCYfOiDUEw",
+    "title":    "Aye Sinamika",
+    "artist":   "A.R. Rahman",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "mz1Bey6KjsQ",
+    "title":    "Thooriga",
+    "artist":   "Anirudh Ravichander",
+    "language": "instrumental",
+    "blocks":   ["morning", "flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "jxSo0EE-D2c",
+    "title":    "Bodhai Kaname",
+    "artist":   "Anirudh Ravichander",
+    "language": "tamil",
+    "blocks":   ["flow", "night"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "ckwRhLE9_LY",
+    "title":    "Mudhal Nee Mudivum Nee",
+    "artist":   "Darbuka Siva ft. Sid Sriram",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "Ro59iCBNBdI",
+    "title":    "Vinmeen",
+    "artist":   "Nivas K Prasanna",
+    "language": "tamil",
+    "blocks":   ["morning", "flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "QCGBu6ubU-o",
+    "title":    "Yennodu Vaa",
+    "artist":   "Harris Jayaraj",
+    "language": "tamil",
+    "blocks":   ["morning"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "9cHXA6l4e4Q",
+    "title":    "Maya Nadhi",
+    "artist":   "Santosh Narayanan",
+    "language": "tamil",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "70nwRXS68oU",
+    "title":    "Hope Song (Merku Karaiyil)",
+    "artist":   "Bindhu Malini",
+    "language": "tamil",
+    "blocks":   ["morning"],
+    "weight":   8
+  },
+  {
+    "source":   "youtube",
+    "id":       "_6i4jndlkO0",
+    "title":    "Eppadi Vandhaayo",
+    "artist":   "Siddhu Kumar ft. Chinmayi",
+    "language": "tamil",
+    "blocks":   ["flow"],
+    "weight":   7
+  },
+  {
+    "source":   "youtube",
+    "id":       "S9h4c3_GH7s",
+    "title":    "Next Year Song",
+    "artist":   "Manikandan Murali ft. Harshath Khan",
+    "language": "tamil",
+    "blocks":   ["morning"],
+    "weight":   7
   }
 ]
