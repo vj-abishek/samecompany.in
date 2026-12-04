@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -36,6 +37,7 @@ type manifestEntry struct {
 	Blocks     []string `json:"blocks"`
 	Weight     int      `json:"weight"`
 	IngestedAt string   `json:"ingested_at"`
+	VideoID    string   `json:"video_id"`
 }
 
 func main() {
@@ -191,6 +193,24 @@ func runImportR2() {
 	}
 
 	slog.Info("import-r2 complete", "processed", processed, "failed", failed)
+
+	// Write video_lookup.json: r2_key → video_id for the scheduler to use
+	// at runtime without needing a DB column.
+	lookup := make(map[string]string, len(entries))
+	for _, e := range entries {
+		if e.VideoID != "" {
+			lookup[e.R2Key] = e.VideoID
+		}
+	}
+	lookupPath := filepath.Join(filepath.Dir(getEnv("DB_PATH", "./scheduler.db")), "video_lookup.json")
+	if data, err := json.Marshal(lookup); err == nil {
+		if err := os.WriteFile(lookupPath, data, 0644); err != nil {
+			slog.Warn("import-r2: could not write video_lookup.json", "err", err)
+		} else {
+			slog.Info("wrote video_lookup.json", "path", lookupPath, "entries", len(lookup))
+		}
+	}
+
 	if failed > 0 {
 		os.Exit(1)
 	}

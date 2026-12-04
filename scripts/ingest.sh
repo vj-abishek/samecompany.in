@@ -197,14 +197,14 @@ transcode() {
     local audio_filters="loudnorm=I=-16:TP=-1.5:LRA=11"
     if [[ -n "$artwork" ]]; then
         ffmpeg -y -loop 1 -i "$artwork" -i "$input" \
-            -c:v libx264 -c:a "$AAC_ENCODER" -b:a 128k \
+            -c:v libx264 -crf 18 -c:a "$AAC_ENCODER" -b:a 192k \
             -ar 44100 -r 30 -s 1280x720 \
             -pix_fmt yuv420p -shortest \
             -af "$audio_filters" \
             "$output" -loglevel warning
     else
         ffmpeg -y -i "$input" \
-            -c:v libx264 -c:a "$AAC_ENCODER" -b:a 128k \
+            -c:v libx264 -crf 18 -c:a "$AAC_ENCODER" -b:a 192k \
             -ar 44100 -r 30 -s 1280x720 \
             -pix_fmt yuv420p \
             -af "$audio_filters" \
@@ -416,10 +416,10 @@ process_song() {
     # Build entry JSON safely via Python args — no string injection
     local entry_json
     entry_json=$(python3 - "$r2_key" "$title" "$artist" "$language" \
-        "$duration" "$blocks_json" "$weight" "$ingested_at" <<'PYEOF'
+        "$duration" "$blocks_json" "$weight" "$ingested_at" "${OPT_VIDEO_ID:-}" <<'PYEOF'
 import json, sys
 args = sys.argv[1:]
-print(json.dumps({
+entry = {
     'r2_key':      args[0],
     'title':       args[1],
     'artist':      args[2],
@@ -428,7 +428,10 @@ print(json.dumps({
     'blocks':      json.loads(args[5]),
     'weight':      int(args[6]),
     'ingested_at': args[7],
-}, ensure_ascii=False))
+}
+if len(args) > 8 and args[8]:
+    entry['video_id'] = args[8]
+print(json.dumps(entry, ensure_ascii=False))
 PYEOF
     )
 
@@ -495,6 +498,12 @@ PYEOF
         artwork=$(python3       -c "import json,sys; e=json.loads(sys.argv[1]); print(e.get('artwork',''))"          "$entry")
         r2key_override=$(python3 -c "import json,sys; e=json.loads(sys.argv[1]); print(e.get('r2_key',''))"         "$entry")
         blocks_json=$(python3   -c "import json,sys; e=json.loads(sys.argv[1]); print(json.dumps(e.get('blocks',[])))" "$entry")
+        # For youtube source the batch 'id' field is the video_id
+        if [[ "$source" == "youtube" ]]; then
+            OPT_VIDEO_ID="$id_or_path"
+        else
+            OPT_VIDEO_ID=""
+        fi
 
         local result
         result=$(process_song "$source" "$id_or_path" "$url" "$title" "$artist" \
@@ -649,6 +658,7 @@ OPT_BLOCKS=()
 OPT_WEIGHT=5
 OPT_BATCH=""
 OPT_FORCE="false"
+OPT_VIDEO_ID=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -661,6 +671,7 @@ while [[ $# -gt 0 ]]; do
         --language)   OPT_LANGUAGE="$2";  shift 2 ;;
         --block)      OPT_BLOCKS+=("$2"); shift 2 ;;
         --weight)     OPT_WEIGHT="$2";    shift 2 ;;
+        --video-id)   OPT_VIDEO_ID="$2";  shift 2 ;;
         --batch)      OPT_BATCH="$2";     MODE="batch"; shift 2 ;;
         --force)      OPT_FORCE="true";   shift ;;
         --retry)      MODE="retry";       shift ;;
