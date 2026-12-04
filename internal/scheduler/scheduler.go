@@ -2,11 +2,13 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -24,6 +26,8 @@ type Scheduler struct {
 	presign       *s3.PresignClient
 	bucket        string
 	fallback      string
+	hlsDir        string
+	videoLookup   map[string]string // r2_key → youtube video_id
 	lastHeartbeat time.Time
 	lastBlockName string
 	skipCh        chan struct{}
@@ -37,14 +41,56 @@ type Scheduler struct {
 	}
 }
 
-func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey string) *Scheduler {
-	return &Scheduler{
+func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey, hlsDir, videoLookupPath string) *Scheduler {
+	s := &Scheduler{
 		db:       database,
 		s3c:      s3c,
 		presign:  s3.NewPresignClient(s3c),
 		bucket:   bucket,
 		fallback: fallbackKey,
+		hlsDir:   hlsDir,
 		skipCh:   make(chan struct{}, 1),
+	}
+	s.loadVideoLookup(videoLookupPath)
+	return s
+}
+
+func (s *Scheduler) loadVideoLookup(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		slog.Warn("video_lookup.json not found — YouTube links unavailable in player", "path", path)
+		return
+	}
+	if err := json.Unmarshal(data, &s.videoLookup); err != nil {
+		slog.Warn("video_lookup.json parse error", "err", err)
+		return
+	}
+	slog.Info("loaded video lookup", "entries", len(s.videoLookup))
+}
+
+func (s *Scheduler) writeNowPlaying(song db.Song) {
+	type nowPlaying struct {
+		Title   string `json:"title"`
+		Artist  string `json:"artist"`
+		VideoID string `json:"video_id,omitempty"`
+	}
+	np := nowPlaying{Title: song.Title, Artist: song.Artist}
+	if s.videoLookup != nil {
+		np.VideoID = s.videoLookup[song.R2Key]
+	}
+	data, err := json.Marshal(np)
+	if err != nil {
+		slog.Error("now-playing marshal", "err", err)
+		return
+	}
+	dest := filepath.Join(s.hlsDir, "now-playing.json")
+	tmp := dest + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err != nil {
+		slog.Error("now-playing write", "err", err)
+		return
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		slog.Error("now-playing rename", "err", err)
 	}
 }
 
@@ -137,6 +183,7 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 			s.db.Save(&state)
 			dur := time.Duration(nextSong.DurationSecs) * time.Second
 			slog.Info("now playing", "song", nextSong.Title, "artist", nextSong.Artist, "block", currentBlock.Name, "duration", dur.Round(time.Second))
+			s.writeNowPlaying(nextSong)
 		} else {
 			// Record current song as played before picking a fresh one — otherwise
 			// pickSong's cycle-reset exclusion can't see it and may re-pick the same song.
@@ -195,6 +242,7 @@ func (s *Scheduler) startFreshURL(ctx context.Context, blk *db.Block, now time.T
 	if saveErr := s.saveState(blk.ID, song.ID, now); saveErr != nil {
 		slog.Error("saveState", "err", saveErr)
 	}
+	s.writeNowPlaying(*song)
 	return r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
 }
 

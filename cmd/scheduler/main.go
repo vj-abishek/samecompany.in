@@ -69,7 +69,8 @@ func main() {
 
 	s3c := newS3Client()
 
-	sched := scheduler.New(database, s3c, bucket, fallback)
+	videoLookupPath := filepath.Join(filepath.Dir(dbPath), "video_lookup.json")
+	sched := scheduler.New(database, s3c, bucket, fallback, hlsDir, videoLookupPath)
 	ffmpeg := processor.New(hlsDir)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

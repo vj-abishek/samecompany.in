@@ -4,236 +4,259 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Same Company Radio</title>
-<link rel="stylesheet" href="https://cdn.plyr.io/3.7.8/plyr.css">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.css">
+
 <style>
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
   :root {
-    --plyr-color-main: #e63946;
-    --plyr-range-fill-background: #e63946;
-    --plyr-video-controls-background: linear-gradient(transparent, rgba(0,0,0,0.9));
-    --plyr-control-spacing: 16px;
-    --plyr-control-icon-size: 22px;
-    --plyr-font-size-base: 15px;
-    --plyr-range-thumb-height: 16px;
-    --plyr-range-thumb-width: 16px;
+    --font-display: 'Space Grotesk', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Courier New', monospace;
+    --live-red: #e00;
+    --plyr-color-main: #e00;
+    --plyr-font-family: var(--font-mono);
   }
 
-  html, body {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: #000;
-    font-family: system-ui, -apple-system, sans-serif;
-  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100dvh; background: #000; overflow: hidden; color: #fff; }
 
-  /* Make Plyr fill the full viewport */
-  .plyr,
-  .plyr__video-wrapper,
-  .plyr video {
-    width: 100vw !important;
-    height: 100vh !important;
-    display: block;
-  }
+  .plyr, .plyr--video { width: 100vw !important; height: 100dvh !important; }
+  .plyr video { object-fit: cover; }
 
-  .plyr video {
-    object-fit: contain;
-  }
-
-  /* Overlaid UI elements */
-  #overlay {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 10;
-  }
-
-  #liveBadge {
-    position: absolute;
-    top: 1.5rem;
-    left: 1.5rem;
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #555;
-    transition: color 0.3s;
-    pointer-events: none;
-  }
-
-  #liveBadge.on { color: #e63946; }
-
-  .live-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
-  }
-
-  #liveBadge.on .live-dot { animation: blink 1.2s ease-in-out infinite; }
-
-  @keyframes blink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.2; }
-  }
-
-  #unmuteBtn {
-    position: absolute;
-    bottom: 5rem;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.65rem 1.5rem;
-    background: rgba(255,255,255,0.1);
+  /* Nav */
+  #nav {
+    position: fixed; top: 0; left: 0; right: 0;
+    padding: 0.75rem 1rem;
+    display: flex; align-items: baseline; gap: 0.75rem;
+    background: rgba(0,0,0,0.72);
     backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,0.15);
-    border-radius: 999px;
-    font-size: 0.9rem;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    z-index: 20; pointer-events: none;
+  }
+  #nav .wordmark {
+    font-family: var(--font-display);
+    font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.02em;
+  }
+  #nav .tagline {
+    font-family: var(--font-mono);
+    font-size: 0.6rem; letter-spacing: 0.08em; text-transform: uppercase;
+    color: rgba(255,255,255,0.3);
+  }
+
+  /* Live badge */
+  #live-badge {
+    position: fixed; top: 0.75rem; right: 1rem;
+    display: flex; align-items: center; gap: 0.4em;
+    font-family: var(--font-mono); font-size: 0.6rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
     color: #fff;
-    cursor: pointer;
-    pointer-events: all;
-    transition: background 0.15s;
-    white-space: nowrap;
+    background: rgba(0,0,0,0.6);
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 0.3em 0.6em;
+    z-index: 21; pointer-events: none;
   }
-
-  #unmuteBtn:hover { background: rgba(255,255,255,0.18); }
-  #unmuteBtn.hidden { display: none; }
-
-  /* Keep controls always visible and touchable */
-  .plyr__controls {
-    opacity: 1 !important;
-    transform: none !important;
-    padding: 12px 16px !important;
+  #live-badge .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--live-red); flex-shrink: 0;
+    animation: pulse 2s ease-in-out infinite;
   }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
 
-  .plyr__control {
-    min-width: 44px;
-    min-height: 44px;
+  /* Now playing */
+  #now-playing {
+    position: fixed; bottom: 68px; left: 0; right: 0;
+    background: rgba(0,0,0,0.85);
+    border-top: 1px solid rgba(255,255,255,0.06);
+    padding: 0.55rem 1rem;
+    display: flex; align-items: center; gap: 1rem;
+    font-family: var(--font-mono); font-size: 0.6rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    overflow: hidden; z-index: 10;
+    transition: opacity 0.4s;
   }
+  #now-playing .np-label { color: rgba(255,255,255,0.28); flex-shrink: 0; }
+  #now-playing .np-body {
+    display: flex; align-items: center; gap: 0.75rem;
+    overflow: hidden; min-width: 0; flex: 1;
+  }
+  #now-playing .np-title {
+    color: rgba(255,255,255,0.8);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #now-playing .np-sep { color: rgba(255,255,255,0.2); flex-shrink: 0; }
+  #now-playing .np-artist { color: rgba(255,255,255,0.35); flex-shrink: 0; white-space: nowrap; }
+  #now-playing .np-yt {
+    color: rgba(255,255,255,0.35);
+    text-decoration: none; flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.1);
+    padding: 0.2em 0.55em;
+    transition: color 0.15s, border-color 0.15s;
+  }
+  #now-playing .np-yt:hover { color: #fff; border-color: rgba(255,255,255,0.4); }
+  #now-playing.fade { opacity: 0; }
 
-  @media (max-width: 600px) {
-    :root {
-      --plyr-control-spacing: 12px;
-      --plyr-control-icon-size: 24px;
-    }
-
-    .plyr__controls {
-      padding: 10px 12px !important;
-    }
-
-    #unmuteBtn {
-      bottom: 4.5rem;
-      font-size: 0.85rem;
-      padding: 0.6rem 1.2rem;
-    }
+  /* Unmute prompt */
+  #unmute-prompt {
+    display: none;
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    background: rgba(0,0,0,0.85); color: rgba(255,255,255,0.85);
+    padding: 0.75rem 1.5rem;
+    font-family: var(--font-mono); font-size: 0.6875rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    cursor: pointer; z-index: 30;
+    border: 1px solid rgba(255,255,255,0.15);
   }
 </style>
 </head>
 <body>
 
-<video id="player" controls preload="none" playsinline
-  poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1600' height='900'%3E%3Crect width='1600' height='900' fill='%230a0a0a'/%3E%3Ctext x='50%25' y='44%25' font-size='120' text-anchor='middle' dominant-baseline='middle'%3E📻%3C/text%3E%3Ctext x='50%25' y='62%25' font-family='system-ui,sans-serif' font-size='28' font-weight='600' letter-spacing='14' fill='%23333' text-anchor='middle'%3ESAME COMPANY RADIO%3C/text%3E%3C/svg%3E"
-></video>
-
-<div id="overlay">
-  <div id="liveBadge">
-    <span class="live-dot"></span>
-    <span id="liveText">Connecting</span>
-  </div>
-  <button id="unmuteBtn">🔇 Tap to unmute</button>
+<div id="nav">
+  <span class="wordmark">Same Company</span>
+  <span class="tagline">The channel everyone's on.</span>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
-<script src="https://cdn.plyr.io/3.7.8/plyr.js"></script>
+<div id="live-badge">
+  <span class="dot"></span>
+  <span>Live</span>
+</div>
+
+<video id="player" playsinline></video>
+
+<div id="now-playing">
+  <span class="np-label">Now playing</span>
+  <div class="np-body">
+    <span class="np-title" id="np-title">—</span>
+    <span class="np-sep" id="np-sep" style="display:none">·</span>
+    <span class="np-artist" id="np-artist"></span>
+  </div>
+  <a class="np-yt" id="np-yt" href="#" target="_blank" rel="noopener" style="display:none">↗ YT</a>
+</div>
+
+<div id="unmute-prompt">Tap to unmute</div>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.min.js"></script>
 <script>
-(function () {
-  const SRC = '/playlist.m3u8';
-  const video = document.getElementById('player');
-  const liveBadge = document.getElementById('liveBadge');
-  const liveText = document.getElementById('liveText');
-  const unmuteBtn = document.getElementById('unmuteBtn');
+const SRC = '/playlist.m3u8';
+const video        = document.getElementById('player');
+const npEl         = document.getElementById('now-playing');
+const npTitle      = document.getElementById('np-title');
+const npSep        = document.getElementById('np-sep');
+const npArtist     = document.getElementById('np-artist');
+const npYt         = document.getElementById('np-yt');
+const unmutePrompt = document.getElementById('unmute-prompt');
 
-  const player = new Plyr(video, {
-    controls: ['play', 'mute', 'volume', 'fullscreen'],
-    autoplay: true,
-    muted: true,
-    resetOnEnd: false,
-    hideControls: false,
-    clickToPlay: true,
-    touch: true,
-  });
+let hls, recoveryAttempts = 0;
 
-  function setLive(on) {
-    liveBadge.classList.toggle('on', on);
-    liveText.textContent = on ? 'Live' : 'Buffering…';
-  }
-
-  function syncUnmute() {
-    unmuteBtn.classList.toggle('hidden', !player.muted);
-  }
-
-  player.on('volumechange', syncUnmute);
-
-  unmuteBtn.addEventListener('click', () => {
-    player.muted = false;
-    syncUnmute();
-  });
-
-  player.on('playing', () => setLive(true));
-  player.on('waiting', () => setLive(false));
-  player.on('stalled', () => setLive(false));
-
-  player.on('ready', () => {
-    if (Hls.isSupported()) {
-      let hls = null;
-
-      function attachHls() {
-        if (hls) { hls.destroy(); }
-        hls = new Hls({ lowLatencyMode: false, manifestLoadingMaxRetry: 8, levelLoadingMaxRetry: 8 });
-        hls.loadSource(SRC);
-        hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          video.muted = true;
-          player.play();
-          syncUnmute();
-        });
-        hls.on(Hls.Events.ERROR, (_, d) => {
-          if (d.fatal) {
-            setLive(false);
-            setTimeout(attachHls, 4000);
-          }
-        });
-      }
-
-      attachHls();
-
-      // Stall watchdog: if currentTime hasn't moved for 12s while not paused, reload
-      let lastTime = -1, stuckTicks = 0;
-      setInterval(() => {
-        if (video.paused) { lastTime = video.currentTime; stuckTicks = 0; return; }
-        if (video.currentTime === lastTime) {
-          stuckTicks++;
-          if (stuckTicks >= 2) { stuckTicks = 0; setLive(false); attachHls(); }
-        } else {
-          stuckTicks = 0;
-          lastTime = video.currentTime;
-        }
-      }, 6000);
-
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = SRC;
+function createHls() {
+  hls = new Hls({ liveSyncDuration: 3, liveMaxLatencyDuration: 15, enableWorker: true, backBufferLength: 30 });
+  hls.loadSource(SRC);
+  hls.attachMedia(video);
+  hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    video.play().catch(() => {
       video.muted = true;
-      player.play();
-      syncUnmute();
-    }
+      video.play().catch(() => {});
+      unmutePrompt.style.display = 'block';
+    });
   });
-})();
+  hls.on(Hls.Events.ERROR, (_, data) => {
+    if (!data.fatal) return;
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recoveryAttempts < 3) { recoveryAttempts++; hls.recoverMediaError(); }
+    else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { setTimeout(() => hls.startLoad(), 3000); }
+    else { setTimeout(() => { hls.destroy(); createHls(); }, 5000); }
+  });
+}
+createHls();
+video.addEventListener('playing', () => { recoveryAttempts = 0; });
+
+const player = new Plyr(video, {
+  controls: ['play', 'mute', 'volume', 'fullscreen'],
+  hideControls: true, clickToPlay: true,
+  keyboard: { focused: true, global: false },
+  tooltips: { controls: false, seek: false },
+});
+player.on('controlshidden', () => { npEl.style.opacity = '0'; });
+player.on('controlsshown',  () => { npEl.style.opacity = '1'; });
+
+// Stall recovery
+let stallTimer = null, reloadTimer = null;
+function clearStall() { clearTimeout(stallTimer); clearTimeout(reloadTimer); stallTimer = reloadTimer = null; }
+video.addEventListener('waiting', () => {
+  if (stallTimer) return;
+  stallTimer = setTimeout(() => {
+    if (hls.liveSyncPosition != null) video.currentTime = hls.liveSyncPosition;
+    reloadTimer = setTimeout(() => { clearStall(); hls.stopLoad(); hls.startLoad(-1); }, 6000);
+  }, 7000);
+});
+video.addEventListener('playing', clearStall);
+
+// Unmute
+function unmute() { if (!video.muted) return; video.muted = false; unmutePrompt.style.display = 'none'; }
+unmutePrompt.addEventListener('click', unmute);
+document.addEventListener('click', unmute);
+document.addEventListener('keydown', unmute);
+
+// Media Session
+function updateMediaSession(d) {
+  if (!('mediaSession' in navigator)) return;
+  const artwork = d.video_id ? [
+    { src: `https://i.ytimg.com/vi/${d.video_id}/mqdefault.jpg`, sizes: '320x180', type: 'image/jpeg' },
+    { src: `https://i.ytimg.com/vi/${d.video_id}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' },
+  ] : [];
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: d.title || 'Same Company', artist: d.artist || 'Same Company Radio',
+    album: 'Same Company', artwork,
+  });
+  navigator.mediaSession.playbackState = 'playing';
+}
+navigator.mediaSession?.setActionHandler('play',  () => { video.play();  navigator.mediaSession.playbackState = 'playing'; });
+navigator.mediaSession?.setActionHandler('pause', () => { video.pause(); navigator.mediaSession.playbackState = 'paused';  });
+video.addEventListener('play',  () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+video.addEventListener('pause', () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';  });
+
+// Now-playing polling
+let lastTitle = '';
+async function fetchNowPlaying() {
+  try {
+    const r = await fetch('/now-playing.json?t=' + Date.now());
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d.title || d.title === lastTitle) return;
+
+    npEl.classList.add('fade');
+    await new Promise(res => setTimeout(res, 400));
+
+    npTitle.textContent = d.title;
+    lastTitle = d.title;
+    document.title = d.title + ' — Same Company';
+
+    if (d.artist) {
+      npArtist.textContent = d.artist;
+      npSep.style.display = '';
+    } else {
+      npArtist.textContent = '';
+      npSep.style.display = 'none';
+    }
+
+    if (d.video_id) {
+      npYt.href = 'https://youtube.com/watch?v=' + d.video_id;
+      npYt.style.display = '';
+    } else {
+      npYt.style.display = 'none';
+    }
+
+    npEl.classList.remove('fade');
+    updateMediaSession(d);
+  } catch {}
+}
+fetchNowPlaying();
+setInterval(fetchNowPlaying, 6000);
 </script>
 </body>
 </html>

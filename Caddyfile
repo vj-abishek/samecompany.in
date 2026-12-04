@@ -2,8 +2,8 @@
 	header Access-Control-Allow-Origin *
 	header Cache-Control no-cache
 
-	# HLS segments and playlist from the FFmpeg output dir
-	@hls path *.m3u8 *.ts
+	# HLS segments, playlist, and now-playing metadata from the FFmpeg output dir
+	@hls path *.m3u8 *.ts /now-playing.json
 	handle @hls {
 		root * /tmp/hls
 		file_server
