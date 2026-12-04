@@ -58,5 +58,6 @@ type StreamState struct {
 	SongStartedAt  time.Time `gorm:"not null"`
 	NextSongID     *uint
 	NextSong       *Song
+	SkipRequested  bool      `gorm:"default:false"`
 	UpdatedAt      time.Time
 }

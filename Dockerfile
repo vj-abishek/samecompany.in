@@ -13,7 +13,11 @@ RUN mkdir /out \
 # ── runtime ──────────────────────────────────────────────────────────────────
 FROM alpine:3.20
 
-RUN apk add --no-cache ffmpeg ca-certificates
+# mwader/static-ffmpeg provides a statically linked ffmpeg with all codecs
+# including libfdk_aac, which the Alpine package omits due to licensing.
+COPY --from=mwader/static-ffmpeg:latest /ffmpeg /usr/local/bin/ffmpeg
+COPY --from=mwader/static-ffmpeg:latest /ffprobe /usr/local/bin/ffprobe
+RUN apk add --no-cache ca-certificates
 
 # Pull caddy binary from official image
 COPY --from=caddy:alpine /usr/bin/caddy /usr/bin/caddy

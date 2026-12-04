@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -21,7 +23,8 @@ func New(hlsDir string) *FFmpeg {
 // Run loops forever: asks nextURL for the song to play, runs FFmpeg with that URL,
 // then immediately asks for the next one. Each FFmpeg invocation plays one song and
 // exits naturally; append_list keeps the HLS playlist continuous across invocations.
-func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string, error)) {
+// skipCh signals Run to kill the current FFmpeg process immediately (skip the song).
+func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string, error), skipCh <-chan struct{}) {
 	if err := os.MkdirAll(f.hlsDir, 0755); err != nil {
 		slog.Error("failed to create hls dir", "err", err)
 		return
@@ -72,9 +75,32 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 		cmd.Stderr = os.Stderr
 		cmd.Env = ffmpegEnv()
 
+		// Watch for skip signal: send SIGTERM so FFmpeg finishes its current
+		// HLS segment cleanly before exiting — no corrupt segments, no buffering.
+		var skipped atomic.Bool
+		skipDone := make(chan struct{})
+		go func() {
+			defer close(skipDone)
+			select {
+			case <-skipCh:
+				skipped.Store(true)
+				if cmd.Process != nil {
+					slog.Info("skip signal — sending SIGTERM to ffmpeg")
+					cmd.Process.Signal(syscall.SIGTERM)
+				}
+			case <-ctx.Done():
+			}
+		}()
+
 		if err := cmd.Run(); err != nil {
+			<-skipDone
+			cleanLocalFile(url)
 			if ctx.Err() != nil {
 				return
+			}
+			if skipped.Load() {
+				slog.Info("ffmpeg song skipped gracefully")
+				continue
 			}
 			slog.Error("ffmpeg exited with error", "err", err)
 			select {
@@ -83,8 +109,18 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 			case <-time.After(2 * time.Second):
 			}
 		} else {
+			<-skipDone
+			cleanLocalFile(url)
 			slog.Info("ffmpeg finished song")
 		}
+	}
+}
+
+// cleanLocalFile removes a pre-downloaded temp file after FFmpeg is done with it.
+// Ignores non-local URLs silently.
+func cleanLocalFile(path string) {
+	if len(path) > 0 && path[0] == '/' {
+		os.Remove(path)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"os"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -18,20 +20,37 @@ import (
 
 type Scheduler struct {
 	db            *gorm.DB
+	s3c           *s3.Client
 	presign       *s3.PresignClient
 	bucket        string
 	fallback      string
 	lastHeartbeat time.Time
 	lastBlockName string
+	skipCh        chan struct{}
+
+	// pre-download: next song is fetched to local disk while current song plays
+	preDL struct {
+		mu     sync.Mutex
+		path   string // local file path when ready, "" otherwise
+		songID uint
+		done   chan struct{} // closed when download completes
+	}
 }
 
 func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey string) *Scheduler {
 	return &Scheduler{
 		db:       database,
+		s3c:      s3c,
 		presign:  s3.NewPresignClient(s3c),
 		bucket:   bucket,
 		fallback: fallbackKey,
+		skipCh:   make(chan struct{}, 1),
 	}
+}
+
+// SkipCh returns the channel FFmpeg listens on to kill the current song.
+func (s *Scheduler) SkipCh() <-chan struct{} {
+	return s.skipCh
 }
 
 type songWithWeight struct {
@@ -111,6 +130,11 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 			dur := time.Duration(nextSong.DurationSecs) * time.Second
 			slog.Info("now playing", "song", nextSong.Title, "artist", nextSong.Artist, "block", currentBlock.Name, "duration", dur.Round(time.Second))
 		} else {
+			// Record current song as played before picking a fresh one — otherwise
+			// pickSong's cycle-reset exclusion can't see it and may re-pick the same song.
+			if state.CurrentSongID != 0 {
+				s.db.Create(&db.PlayHistory{SongID: state.CurrentSongID, PlayedAt: now})
+			}
 			return s.startFreshURL(ctx, currentBlock, now)
 		}
 	}
@@ -124,6 +148,13 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 		slog.Error("reset SongStartedAt", "err", err)
 	}
 	slog.Info("queuing to FFmpeg", "song", state.CurrentSong.Title, "artist", state.CurrentSong.Artist, "r2_key", state.CurrentSong.R2Key)
+
+	// Use pre-downloaded local file if ready — avoids R2 network startup lag
+	if local := s.consumePreDownload(state.CurrentSong.ID); local != "" {
+		slog.Info("using pre-downloaded file", "path", local)
+		return local, nil
+	}
+
 	return r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
 }
 
@@ -167,6 +198,25 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		s.lastBlockName = currentBlock.Name
 	}
 
+	// Skip requested via CLI — kill current FFmpeg and clear the flag
+	if state.SkipRequested {
+		slog.Info("skip requested — interrupting current song")
+		if state.CurrentSongID != 0 {
+			s.db.Create(&db.PlayHistory{SongID: state.CurrentSongID, PlayedAt: now})
+		}
+		state.SkipRequested = false
+		state.SongStartedAt = time.Time{}
+		state.NextSongID = nil
+		if err := s.db.Save(&state).Error; err != nil {
+			return err
+		}
+		select {
+		case s.skipCh <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+
 	// Fallback mode
 	if state.CurrentSongID == 0 {
 		s.emitHeartbeat(now, heartbeatFallback{
@@ -193,7 +243,8 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		return nil
 	}
 
-	// Pre-pick next song 30s before current ends (save to DB only — NextURL will queue it)
+	// Pre-pick next song 30s before current ends, and start downloading it to
+	// local disk so FFmpeg can start instantly with no R2 network startup lag.
 	if remaining <= 30*time.Second && state.NextSongID == nil {
 		next, err := s.pickSong(currentBlock.ID)
 		if err != nil {
@@ -205,6 +256,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 			return err
 		}
 		slog.Info("next up", "song", next.Title, "artist", next.Artist, "in", remaining.Round(time.Second))
+		s.startPreDownload(context.Background(), next.ID, next.R2Key)
 	}
 
 	// Update current song in DB when it's done (NextURL also does this, but keeping
@@ -283,6 +335,62 @@ func (s *Scheduler) emitHeartbeat(now time.Time, info any) {
 	}
 }
 
+// startPreDownload downloads r2Key to a temp file in the background.
+// If a previous download for a different song is pending, it's abandoned.
+func (s *Scheduler) startPreDownload(ctx context.Context, songID uint, r2Key string) {
+	s.preDL.mu.Lock()
+	defer s.preDL.mu.Unlock()
+
+	// Already downloading this song
+	if s.preDL.songID == songID && s.preDL.done != nil {
+		return
+	}
+
+	// Clean up previous temp file if any
+	if s.preDL.path != "" {
+		os.Remove(s.preDL.path)
+		s.preDL.path = ""
+	}
+
+	done := make(chan struct{})
+	s.preDL.songID = songID
+	s.preDL.done = done
+	s.preDL.path = ""
+
+	go func() {
+		defer close(done)
+		dest := fmt.Sprintf("/tmp/samecompany-next-%d.mp4", songID)
+		slog.Info("pre-downloading next song", "r2_key", r2Key, "dest", dest)
+		if err := r2.Download(ctx, s.s3c, s.bucket, r2Key, dest); err != nil {
+			slog.Error("pre-download failed — will use R2 URL instead", "err", err)
+			return
+		}
+		s.preDL.mu.Lock()
+		if s.preDL.songID == songID { // still the same song
+			s.preDL.path = dest
+		} else {
+			os.Remove(dest) // song changed while we were downloading
+		}
+		s.preDL.mu.Unlock()
+		slog.Info("pre-download complete", "r2_key", r2Key)
+	}()
+}
+
+// consumePreDownload returns the pre-downloaded local file path for songID
+// and clears it. Returns "" if not ready, triggering R2 URL fallback.
+func (s *Scheduler) consumePreDownload(songID uint) string {
+	s.preDL.mu.Lock()
+	defer s.preDL.mu.Unlock()
+	if s.preDL.songID != songID || s.preDL.path == "" {
+		return ""
+	}
+	path := s.preDL.path
+	s.preDL.path = ""
+	s.preDL.songID = 0
+	s.preDL.done = nil
+	return path
+}
+
 func (s *Scheduler) pickSong(blockID uint) (*db.Song, error) {
 	// Count how many songs are in this block
 	var total int64
@@ -299,10 +407,18 @@ func (s *Scheduler) pickSong(blockID uint) (*db.Song, error) {
 		return nil, err
 	}
 	if len(songs) == 0 {
-		// Whole cycle done — start over with no exclusions
-		songs, err = s.eligibleSongs(blockID, 0)
+		// Whole cycle done — restart but exclude the last played song so the
+		// same track never plays twice in a row across a cycle boundary.
+		songs, err = s.eligibleSongs(blockID, 1)
 		if err != nil {
 			return nil, err
+		}
+		if len(songs) == 0 {
+			// Only one song in the block — no choice but to repeat it
+			songs, err = s.eligibleSongs(blockID, 0)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(songs) == 0 {

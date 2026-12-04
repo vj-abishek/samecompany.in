@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -45,7 +46,7 @@ func main() {
 	s3Client = newS3Client()
 
 	root := &cobra.Command{Use: "cli"}
-	root.AddCommand(songCmd(), blockCmd(), rjdropCmd())
+	root.AddCommand(songCmd(), blockCmd(), rjdropCmd(), streamCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -261,6 +262,57 @@ func rjdropCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(add)
+	return cmd
+}
+
+// ── stream commands ────────────────────────────────────────────────
+
+func streamCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "stream", Short: "Stream controls"}
+
+	skip := &cobra.Command{
+		Use:   "skip",
+		Short: "Skip the current song and play the next one",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var state db.StreamState
+			if err := database.Preload("CurrentSong").First(&state, 1).Error; err != nil {
+				return fmt.Errorf("no stream state found: %w", err)
+			}
+			fmt.Printf("Skipping: %s — %s\n", state.CurrentSong.Artist, state.CurrentSong.Title)
+			state.SkipRequested = true
+			if err := database.Save(&state).Error; err != nil {
+				return fmt.Errorf("update state: %w", err)
+			}
+			fmt.Println("Done — next song will start within a few seconds.")
+			return nil
+		},
+	}
+
+	status := &cobra.Command{
+		Use:   "status",
+		Short: "Show current stream status",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var state db.StreamState
+			if err := database.Preload("CurrentSong").Preload("CurrentBlock").Preload("NextSong").First(&state, 1).Error; err != nil {
+				return fmt.Errorf("no stream state found: %w", err)
+			}
+			elapsed := time.Since(state.SongStartedAt)
+			remaining := time.Duration(state.CurrentSong.DurationSecs)*time.Second - elapsed
+			if remaining < 0 {
+				remaining = 0
+			}
+			fmt.Printf("Block:     %s\n", state.CurrentBlock.Name)
+			fmt.Printf("Now:       %s — %s\n", state.CurrentSong.Artist, state.CurrentSong.Title)
+			fmt.Printf("Elapsed:   %s\n", elapsed.Round(time.Second))
+			fmt.Printf("Remaining: %s\n", remaining.Round(time.Second))
+			if state.NextSong != nil {
+				fmt.Printf("Next:      %s — %s\n", state.NextSong.Artist, state.NextSong.Title)
+			}
+			return nil
+		},
+	}
+
+	cmd.AddCommand(skip, status)
 	return cmd
 }
 

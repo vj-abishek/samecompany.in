@@ -79,7 +79,7 @@ func main() {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ffmpeg.Run(ctx, sched.NextURL)
+		ffmpeg.Run(ctx, sched.NextURL, sched.SkipCh())
 	}()
 
 	// 2. HLS segment watcher (diagnostic)

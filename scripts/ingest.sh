@@ -174,20 +174,40 @@ probe_duration() {
     python3 -c "print(int(float('${raw}' or '0')))"
 }
 
+# ── AAC encoder detection ─────────────────────────────────────────────
+# libfdk_aac sounds noticeably better than the built-in aac encoder at the
+# same bitrate. Use it when available, fall back silently otherwise.
+AAC_ENCODER=""
+detect_aac_encoder() {
+    if [[ -n "$AAC_ENCODER" ]]; then return; fi
+    if ffmpeg -encoders 2>/dev/null | grep -q libfdk_aac; then
+        AAC_ENCODER="libfdk_aac"
+        log "Audio encoder: libfdk_aac"
+    else
+        AAC_ENCODER="aac"
+        log "Audio encoder: aac (libfdk_aac not available)"
+    fi
+}
+
 # ── transcode ─────────────────────────────────────────────────────────
 transcode() {
     local input="$1" output="$2" artwork="${3:-}"
+    detect_aac_encoder
+    # loudnorm: EBU R128 at -16 LUFS, true peak -1.5 dBTP (matches Spotify/Apple Music standard)
+    local audio_filters="loudnorm=I=-16:TP=-1.5:LRA=11"
     if [[ -n "$artwork" ]]; then
         ffmpeg -y -loop 1 -i "$artwork" -i "$input" \
-            -c:v libx264 -c:a aac -b:a 128k \
+            -c:v libx264 -c:a "$AAC_ENCODER" -b:a 128k \
             -ar 44100 -r 30 -s 1280x720 \
             -pix_fmt yuv420p -shortest \
+            -af "$audio_filters" \
             "$output" -loglevel warning
     else
         ffmpeg -y -i "$input" \
-            -c:v libx264 -c:a aac -b:a 128k \
+            -c:v libx264 -c:a "$AAC_ENCODER" -b:a 128k \
             -ar 44100 -r 30 -s 1280x720 \
             -pix_fmt yuv420p \
+            -af "$audio_filters" \
             "$output" -loglevel warning
     fi
 }
@@ -295,9 +315,15 @@ process_song() {
             if [[ -f "$cookies_file" ]]; then
                 log "Using cookies.txt"
                 ytdlp_cookies=(--cookies "$cookies_file")
+            else
+                log "Using cookies from Chrome browser"
+                ytdlp_cookies=(--cookies-from-browser chrome)
             fi
+            # Ensure deno is in PATH for YouTube JS challenge solving
+            export PATH="$PATH:$HOME/.deno/bin"
             if ! yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" \
                     --merge-output-format mp4 \
+                    --remote-components ejs:github \
                     -o "$work_dir/input.%(ext)s" \
                     "${ytdlp_cookies[@]+"${ytdlp_cookies[@]}"}" \
                     "$yt_url" --quiet 2>>"$LOG_FILE"; then
