@@ -157,7 +157,21 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 	}
 	slog.Info("queuing to FFmpeg", "song", state.CurrentSong.Title, "artist", state.CurrentSong.Artist, "r2_key", state.CurrentSong.R2Key)
 
-	// Use pre-downloaded local file if ready — avoids R2 network startup lag
+	// Use pre-downloaded local file if ready — avoids R2 network startup lag.
+	// If the download is still in progress, wait up to 2s before falling back
+	// to a presigned URL so a nearly-finished download isn't wasted.
+	s.preDL.mu.Lock()
+	downloading := s.preDL.songID == state.CurrentSong.ID && s.preDL.path == "" && s.preDL.done != nil
+	doneCh := s.preDL.done
+	s.preDL.mu.Unlock()
+	if downloading {
+		select {
+		case <-doneCh:
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	if local := s.consumePreDownload(state.CurrentSong.ID); local != "" {
 		slog.Info("using pre-downloaded file", "path", local)
 		return local, nil
