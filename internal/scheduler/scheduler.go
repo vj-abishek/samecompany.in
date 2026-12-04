@@ -108,10 +108,18 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 	}
 
 	elapsed := now.Sub(state.SongStartedAt)
-	duration := time.Duration(state.CurrentSong.DurationSecs) * time.Second
 
-	// Advance to next song if current is done
-	if state.CurrentSongID == 0 || elapsed >= duration {
+	// Advance whenever elapsed >= 15 s. This covers three cases:
+	//   1. Natural end: FFmpeg finished the song (~elapsed ≈ duration).
+	//   2. Crash/restart mid-song: elapsed reflects time since the song
+	//      started before the crash — skip to the next song instead of
+	//      replaying from the beginning.
+	//   3. DurationSecs slightly too long: FFmpeg finishes a few seconds
+	//      before elapsed reaches duration; still advances.
+	// The only time we do NOT advance is when elapsed < 15 s, which means
+	// tick() just handled this transition moments ago — returning the song
+	// tick() already queued rather than double-advancing.
+	if state.CurrentSongID == 0 || elapsed >= 15*time.Second {
 		if state.NextSongID != nil {
 			var nextSong db.Song
 			if err := s.db.First(&nextSong, *state.NextSongID).Error; err != nil {
@@ -265,7 +273,8 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		s.db.Create(&db.PlayHistory{SongID: state.CurrentSongID, PlayedAt: now})
 		var nextSong db.Song
 		s.db.First(&nextSong, *state.NextSongID)
-		state.CurrentSongID = *state.NextSongID
+		state.CurrentSong = nextSong // keep association in sync so GORM doesn't derive FK from stale object
+		state.CurrentSongID = nextSong.ID
 		state.SongStartedAt = now
 		state.NextSongID = nil
 		state.NextSong = nil

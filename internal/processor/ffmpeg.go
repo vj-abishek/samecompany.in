@@ -53,7 +53,7 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 		// monotonically increasing across FFmpeg restarts. Combined with
 		// append_list this keeps the HLS playlist continuous — no gap/buffering
 		// between songs.
-		startNum := strconv.FormatInt(time.Now().Unix()/6, 10)
+		startNum := strconv.FormatInt(time.Now().Unix()/6+1, 10)
 		slog.Info("starting ffmpeg", "start_number", startNum)
 		cmd := exec.CommandContext(ctx,
 			"ffmpeg",
@@ -77,8 +77,11 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 
 		// Watch for skip signal: send SIGTERM so FFmpeg finishes its current
 		// HLS segment cleanly before exiting — no corrupt segments, no buffering.
+		// done is closed when FFmpeg exits so the goroutine unblocks even when
+		// neither a skip nor a shutdown is pending (natural song end).
 		var skipped atomic.Bool
 		skipDone := make(chan struct{})
+		done := make(chan struct{})
 		go func() {
 			defer close(skipDone)
 			select {
@@ -89,15 +92,18 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 					cmd.Process.Signal(syscall.SIGTERM)
 				}
 			case <-ctx.Done():
+			case <-done:
 			}
 		}()
 
-		if err := cmd.Run(); err != nil {
-			<-skipDone
-			cleanLocalFile(url)
-			if ctx.Err() != nil {
-				return
-			}
+		err = cmd.Run()
+		close(done)
+		<-skipDone
+		cleanLocalFile(url)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
 			if skipped.Load() {
 				slog.Info("ffmpeg song skipped gracefully")
 				continue
@@ -109,8 +115,6 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 			case <-time.After(2 * time.Second):
 			}
 		} else {
-			<-skipDone
-			cleanLocalFile(url)
 			slog.Info("ffmpeg finished song")
 		}
 	}
@@ -138,11 +142,10 @@ func ffmpegEnv() []string {
 	return env
 }
 
-// WatchSegments logs whenever the HLS segment count changes.
+// WatchSegments logs HLS health every 30s: segment count and playlist existence.
 func (f *FFmpeg) WatchSegments(ctx context.Context) {
-	t := time.NewTicker(5 * time.Second)
+	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
-	var last int
 	for {
 		select {
 		case <-ctx.Done():
@@ -150,18 +153,20 @@ func (f *FFmpeg) WatchSegments(ctx context.Context) {
 		case <-t.C:
 			entries, err := os.ReadDir(f.hlsDir)
 			if err != nil {
+				slog.Warn("HLS dir unreadable", "dir", f.hlsDir, "err", err)
 				continue
 			}
-			var n int
+			var ts int
+			var hasPlaylist bool
 			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), ".ts") {
-					n++
+				switch {
+				case strings.HasSuffix(e.Name(), ".ts"):
+					ts++
+				case e.Name() == "playlist.m3u8":
+					hasPlaylist = true
 				}
 			}
-			if n != last {
-				slog.Info("HLS segments written", "ts_files", n)
-				last = n
-			}
+			slog.Info("HLS status", "ts_segments", ts, "playlist", hasPlaylist, "dir", f.hlsDir)
 		}
 	}
 }
