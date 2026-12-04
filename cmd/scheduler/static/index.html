@@ -27,18 +27,15 @@
   html, body { width: 100%; height: 100dvh; background: #000; overflow: hidden; color: #fff; }
 
   .plyr, .plyr--video { width: 100vw !important; height: 100dvh !important; }
-  .plyr video { object-fit: cover; }
+  .plyr video { object-fit: contain; }
 
-  /* Nav */
   #nav {
     position: fixed; top: 0; left: 0; right: 0;
     padding: 0.75rem 1rem;
-    display: flex; align-items: baseline; gap: 0.75rem;
-    background: rgba(0,0,0,0.72);
-    backdrop-filter: blur(8px);
-    border-bottom: 1px solid rgba(255,255,255,0.08);
+    display: flex; align-items: baseline; justify-content: space-between;
     z-index: 20; pointer-events: none;
   }
+  #nav-left { display: flex; align-items: baseline; gap: 0.75rem; }
   #nav .wordmark {
     font-family: var(--font-display);
     font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.02em;
@@ -48,30 +45,21 @@
     font-size: 0.6rem; letter-spacing: 0.08em; text-transform: uppercase;
     color: rgba(255,255,255,0.3);
   }
-
-  /* Live badge */
   #live-badge {
-    position: fixed; top: 0.75rem; right: 1rem;
     display: flex; align-items: center; gap: 0.4em;
     font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
-    color: #fff;
-    background: rgba(0,0,0,0.6);
-    border: 1px solid rgba(255,255,255,0.12);
-    padding: 0.3em 0.6em;
-    z-index: 21; pointer-events: none;
   }
   #live-badge .dot {
     width: 6px; height: 6px; border-radius: 50%;
-    background: var(--live-red); flex-shrink: 0;
+    background: var(--live-red);
     animation: pulse 2s ease-in-out infinite;
   }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
 
-  /* Now playing */
   #now-playing {
     position: fixed; bottom: 68px; left: 0; right: 0;
-    background: rgba(0,0,0,0.85);
+    background: rgba(0,0,0,0.75);
     border-top: 1px solid rgba(255,255,255,0.06);
     padding: 0.55rem 1rem;
     display: flex; align-items: center; gap: 1rem;
@@ -81,27 +69,32 @@
     transition: opacity 0.4s;
   }
   #now-playing .np-label { color: rgba(255,255,255,0.28); flex-shrink: 0; }
-  #now-playing .np-body {
+  #now-playing .np-link {
     display: flex; align-items: center; gap: 0.75rem;
     overflow: hidden; min-width: 0; flex: 1;
+    color: inherit; text-decoration: none;
   }
+  #now-playing .np-link[href="#"] { pointer-events: none; cursor: default; }
+  #now-playing .np-link:not([href="#"]):hover .np-title { color: #fff; }
+  #now-playing .np-link:not([href="#"]):hover .np-artist { color: rgba(255,255,255,0.6); }
   #now-playing .np-title {
     color: rgba(255,255,255,0.8);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    transition: color 0.15s;
   }
   #now-playing .np-sep { color: rgba(255,255,255,0.2); flex-shrink: 0; }
-  #now-playing .np-artist { color: rgba(255,255,255,0.35); flex-shrink: 0; white-space: nowrap; }
-  #now-playing .np-yt {
-    color: rgba(255,255,255,0.35);
-    text-decoration: none; flex-shrink: 0;
-    border: 1px solid rgba(255,255,255,0.1);
-    padding: 0.2em 0.55em;
-    transition: color 0.15s, border-color 0.15s;
+  #now-playing .np-artist {
+    color: rgba(255,255,255,0.35); flex-shrink: 0; white-space: nowrap;
+    transition: color 0.15s;
   }
-  #now-playing .np-yt:hover { color: #fff; border-color: rgba(255,255,255,0.4); }
+  #now-playing .np-yt-icon {
+    flex-shrink: 0; opacity: 0.35; transition: opacity 0.15s;
+    display: none;
+  }
+  #now-playing .np-link:not([href="#"]) .np-yt-icon { display: block; }
+  #now-playing .np-link:not([href="#"]):hover .np-yt-icon { opacity: 0.8; }
   #now-playing.fade { opacity: 0; }
 
-  /* Unmute prompt */
   #unmute-prompt {
     display: none;
     position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
@@ -112,50 +105,85 @@
     cursor: pointer; z-index: 30;
     border: 1px solid rgba(255,255,255,0.15);
   }
+
+  #buffer-loader {
+    display: none;
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    z-index: 25;
+  }
+  #buffer-loader.visible { display: block; }
+  #buffer-loader svg {
+    animation: spin 0.9s linear infinite;
+    opacity: 0.6;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
 
 <div id="nav">
-  <span class="wordmark">Same Company</span>
-  <span class="tagline">The channel everyone's on.</span>
-</div>
-
-<div id="live-badge">
-  <span class="dot"></span>
-  <span>Live</span>
+  <div id="nav-left">
+    <span class="wordmark">Same Company</span>
+    <span class="tagline">The channel everyone's on.</span>
+  </div>
+  <div id="live-badge">
+    <span class="dot"></span>
+    <span>Live</span>
+  </div>
 </div>
 
 <video id="player" playsinline></video>
 
 <div id="now-playing">
   <span class="np-label">Now playing</span>
-  <div class="np-body">
+  <a class="np-link" id="np-link" href="#" target="_blank" rel="noopener">
     <span class="np-title" id="np-title">—</span>
     <span class="np-sep" id="np-sep" style="display:none">·</span>
     <span class="np-artist" id="np-artist"></span>
-  </div>
-  <a class="np-yt" id="np-yt" href="#" target="_blank" rel="noopener" style="display:none">↗ YT</a>
+    <svg class="np-yt-icon" width="14" height="10" viewBox="0 0 14 10" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="14" height="10" rx="2" fill="#FF0000"/>
+      <path d="M5.5 7V3L9.5 5L5.5 7Z" fill="white"/>
+    </svg>
+  </a>
+</div>
+
+<div id="buffer-loader">
+  <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="18" cy="18" r="15" stroke="rgba(255,255,255,0.15)" stroke-width="2.5"/>
+    <path d="M18 3 A15 15 0 0 1 33 18" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+  </svg>
 </div>
 
 <div id="unmute-prompt">Tap to unmute</div>
 
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.min.js"></script>
 <script>
 const SRC = '/playlist.m3u8';
 const video        = document.getElementById('player');
 const npEl         = document.getElementById('now-playing');
+const npLink       = document.getElementById('np-link');
 const npTitle      = document.getElementById('np-title');
 const npSep        = document.getElementById('np-sep');
 const npArtist     = document.getElementById('np-artist');
-const npYt         = document.getElementById('np-yt');
 const unmutePrompt = document.getElementById('unmute-prompt');
+const bufferLoader = document.getElementById('buffer-loader');
 
 let hls, recoveryAttempts = 0;
 
 function createHls() {
-  hls = new Hls({ liveSyncDuration: 3, liveMaxLatencyDuration: 15, enableWorker: true, backBufferLength: 30 });
+  hls = new Hls({
+    enableWorker: true,
+    // Keep 2–3 segments of buffer; don't chase the live edge aggressively.
+    // A tight liveSyncDuration (< segment length) forces hls.js to speed up
+    // playback to catch up, which pitch-shifts audio and sounds robotic.
+    liveSyncDuration: 12,
+    liveMaxLatencyDuration: 24,
+    maxBufferLength: 30,
+    backBufferLength: 30,
+    // Disable automatic playback-rate nudging — let the buffer absorb jitter.
+    nudgeMaxRetry: 0,
+  });
   hls.loadSource(SRC);
   hls.attachMedia(video);
   hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -184,7 +212,21 @@ const player = new Plyr(video, {
 player.on('controlshidden', () => { npEl.style.opacity = '0'; });
 player.on('controlsshown',  () => { npEl.style.opacity = '1'; });
 
-// Stall recovery
+// On a live HLS stream, resuming from pause fails because the buffered range
+// has expired. Jump to the live edge so play actually starts.
+// Also unmute here — covers the mobile case where the first user gesture
+// that enables audio is the play tap itself, not the unmute prompt.
+player.on('play', () => {
+  unmute();
+  if (hls && hls.liveSyncPosition != null && video.currentTime < hls.liveSyncPosition - 5) {
+    video.currentTime = hls.liveSyncPosition;
+  }
+});
+
+video.addEventListener('waiting', () => bufferLoader.classList.add('visible'));
+video.addEventListener('playing', () => bufferLoader.classList.remove('visible'));
+video.addEventListener('canplay', () => bufferLoader.classList.remove('visible'));
+
 let stallTimer = null, reloadTimer = null;
 function clearStall() { clearTimeout(stallTimer); clearTimeout(reloadTimer); stallTimer = reloadTimer = null; }
 video.addEventListener('waiting', () => {
@@ -196,13 +238,11 @@ video.addEventListener('waiting', () => {
 });
 video.addEventListener('playing', clearStall);
 
-// Unmute
 function unmute() { if (!video.muted) return; video.muted = false; unmutePrompt.style.display = 'none'; }
 unmutePrompt.addEventListener('click', unmute);
-document.addEventListener('click', unmute);
+// Unmute on any keypress, but don't bind document click — it steals Plyr's clickToPlay.
 document.addEventListener('keydown', unmute);
 
-// Media Session
 function updateMediaSession(d) {
   if (!('mediaSession' in navigator)) return;
   const artwork = d.video_id ? [
@@ -220,7 +260,6 @@ navigator.mediaSession?.setActionHandler('pause', () => { video.pause(); navigat
 video.addEventListener('play',  () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
 video.addEventListener('pause', () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';  });
 
-// Now-playing polling
 let lastTitle = '';
 async function fetchNowPlaying() {
   try {
@@ -236,20 +275,10 @@ async function fetchNowPlaying() {
     lastTitle = d.title;
     document.title = d.title + ' — Same Company';
 
-    if (d.artist) {
-      npArtist.textContent = d.artist;
-      npSep.style.display = '';
-    } else {
-      npArtist.textContent = '';
-      npSep.style.display = 'none';
-    }
+    if (d.artist) { npArtist.textContent = d.artist; npSep.style.display = ''; }
+    else { npArtist.textContent = ''; npSep.style.display = 'none'; }
 
-    if (d.video_id) {
-      npYt.href = 'https://youtube.com/watch?v=' + d.video_id;
-      npYt.style.display = '';
-    } else {
-      npYt.style.display = 'none';
-    }
+    npLink.href = d.video_id ? 'https://youtube.com/watch?v=' + d.video_id : '#';
 
     npEl.classList.remove('fade');
     updateMediaSession(d);
