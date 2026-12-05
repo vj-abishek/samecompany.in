@@ -61,7 +61,9 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 			// Normalize MP4 edit-list timestamps so PTS always starts at 0.
 			// Without this, copied AAC timestamps can jump mid-playlist and
 			// cause players to mute briefly at segment boundaries.
-			"-fflags", "+genpts+discardcorrupt",
+			// Note: discardcorrupt is intentionally omitted — it drops valid
+			// reference frames on copy pipelines, causing blurry/pixelated video.
+			"-fflags", "+genpts",
 			"-avoid_negative_ts", "make_zero",
 			"-re",
 			"-protocol_whitelist", "file,http,https,tcp,tls,crypto",

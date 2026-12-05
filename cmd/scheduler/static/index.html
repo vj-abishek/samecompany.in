@@ -217,7 +217,7 @@ player.on('controlsshown',  () => { npEl.style.opacity = '1'; });
 // Also unmute here — covers the mobile case where the first user gesture
 // that enables audio is the play tap itself, not the unmute prompt.
 player.on('play', () => {
-  unmute();
+  if (hadUserGesture) unmute();
   if (hls && hls.liveSyncPosition != null && video.currentTime < hls.liveSyncPosition - 5) {
     video.currentTime = hls.liveSyncPosition;
   }
@@ -238,10 +238,20 @@ video.addEventListener('waiting', () => {
 });
 video.addEventListener('playing', clearStall);
 
+let hadUserGesture = false;
+function markGesture() { hadUserGesture = true; }
+document.addEventListener('pointerdown', markGesture, { capture: true });
+document.addEventListener('keydown',     markGesture, { capture: true });
+
 function unmute() { if (!video.muted) return; video.muted = false; unmutePrompt.style.display = 'none'; }
 unmutePrompt.addEventListener('click', unmute);
-// Unmute on any keypress, but don't bind document click — it steals Plyr's clickToPlay.
-document.addEventListener('keydown', unmute);
+document.addEventListener('keydown', (e) => {
+  unmute();
+  if (e.code === 'Space' && e.target === document.body) {
+    e.preventDefault();
+    player.togglePlay();
+  }
+});
 
 function updateMediaSession(d) {
   if (!('mediaSession' in navigator)) return;

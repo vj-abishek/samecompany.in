@@ -48,6 +48,14 @@ func main() {
 		runImportR2()
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "purge-db" {
+		runPurgeDB(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "sync-db" {
+		runSyncDB()
+		return
+	}
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
@@ -212,6 +220,141 @@ func runImportR2() {
 		}
 	}
 
+	if failed > 0 {
+		os.Exit(1)
+	}
+}
+
+// runPurgeDB deletes songs (and their block_songs rows) by r2_key.
+// Called via: /app/scheduler purge-db <r2_key> [<r2_key>...]
+func runPurgeDB(r2Keys []string) {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	})))
+
+	if len(r2Keys) == 0 {
+		log.Fatalf("purge-db: no r2_keys provided")
+	}
+
+	dbPath := getEnv("DB_PATH", "./scheduler.db")
+	database, err := db.Open(dbPath)
+	if err != nil {
+		log.Fatalf("purge-db: open db: %v", err)
+	}
+
+	var purged, missing int
+	for _, r2Key := range r2Keys {
+		var song db.Song
+		if err := database.Where("r2_key = ?", r2Key).First(&song).Error; err != nil {
+			slog.Warn("purge-db: song not found", "r2_key", r2Key)
+			missing++
+			continue
+		}
+
+		if err := database.Where("song_id = ?", song.ID).Delete(&db.BlockSong{}).Error; err != nil {
+			slog.Error("purge-db: delete block_songs", "r2_key", r2Key, "err", err)
+			continue
+		}
+		if err := database.Unscoped().Delete(&song).Error; err != nil {
+			slog.Error("purge-db: delete song", "r2_key", r2Key, "err", err)
+			continue
+		}
+		slog.Info("purge-db: deleted", "r2_key", r2Key, "song_id", song.ID)
+		purged++
+	}
+
+	slog.Info("purge-db complete", "purged", purged, "missing", missing)
+	if purged == 0 && missing == len(r2Keys) {
+		os.Exit(1)
+	}
+}
+
+// runSyncDB downloads ingest/manifest.json from R2 and removes any DB songs
+// whose r2_key is not present in the manifest. Manifest is the source of truth.
+// Called via: /app/scheduler sync-db
+func runSyncDB() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	})))
+
+	dbPath := getEnv("DB_PATH", "./scheduler.db")
+	database, err := db.Open(dbPath)
+	if err != nil {
+		log.Fatalf("sync-db: open db: %v", err)
+	}
+
+	s3c := newS3Client()
+	bucket := mustEnv("R2_BUCKET_NAME")
+	const manifestKey = "ingest/manifest.json"
+
+	out, err := s3c.GetObject(context.Background(), &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(manifestKey),
+	})
+	if err != nil {
+		log.Fatalf("sync-db: get manifest: %v", err)
+	}
+	defer out.Body.Close()
+
+	body, err := io.ReadAll(out.Body)
+	if err != nil {
+		log.Fatalf("sync-db: read manifest body: %v", err)
+	}
+
+	var entries []manifestEntry
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&entries); err != nil {
+		log.Fatalf("sync-db: parse manifest: %v", err)
+	}
+
+	// Build set of valid r2_keys from manifest
+	valid := make(map[string]struct{}, len(entries))
+	for _, e := range entries {
+		valid[e.R2Key] = struct{}{}
+	}
+	slog.Info("sync-db: manifest loaded", "songs", len(valid))
+
+	// Get all r2_keys currently in DB
+	var songs []db.Song
+	if err := database.Find(&songs).Error; err != nil {
+		log.Fatalf("sync-db: query db: %v", err)
+	}
+
+	var stale []string
+	for _, s := range songs {
+		if _, ok := valid[s.R2Key]; !ok {
+			stale = append(stale, s.R2Key)
+		}
+	}
+
+	if len(stale) == 0 {
+		slog.Info("sync-db: DB is already in sync with manifest — nothing to remove")
+		return
+	}
+
+	slog.Info("sync-db: found stale entries", "count", len(stale))
+	var purged, failed int
+	for _, r2Key := range stale {
+		var song db.Song
+		if err := database.Where("r2_key = ?", r2Key).First(&song).Error; err != nil {
+			slog.Warn("sync-db: song not found", "r2_key", r2Key)
+			failed++
+			continue
+		}
+		if err := database.Where("song_id = ?", song.ID).Delete(&db.BlockSong{}).Error; err != nil {
+			slog.Error("sync-db: delete block_songs", "r2_key", r2Key, "err", err)
+			failed++
+			continue
+		}
+		if err := database.Unscoped().Delete(&song).Error; err != nil {
+			slog.Error("sync-db: delete song", "r2_key", r2Key, "err", err)
+			failed++
+			continue
+		}
+		slog.Info("sync-db: removed", "r2_key", r2Key)
+		purged++
+	}
+
+	slog.Info("sync-db complete", "purged", purged, "failed", failed)
 	if failed > 0 {
 		os.Exit(1)
 	}

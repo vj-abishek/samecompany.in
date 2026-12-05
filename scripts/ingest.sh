@@ -84,6 +84,16 @@ load_manifest() {
     fi
 }
 
+# Returns 0 if a manifest entry with this video_id exists, 1 otherwise
+manifest_has_video_id() {
+    local vid="$1"
+    python3 - "$LOCAL_MANIFEST" "$vid" <<'PYEOF'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+sys.exit(0 if any(s.get('video_id') == sys.argv[2] for s in manifest) else 1)
+PYEOF
+}
+
 # Returns 0 if key exists in manifest, 1 otherwise
 manifest_has_key() {
     local key="$1"
@@ -297,6 +307,14 @@ process_song() {
     r2_key=$(resolve_r2_key "$artist" "$title" "$r2key_override")
 
     # ── idempotency check ────────────────────────────────────────────
+    # Check by video_id first — avoids re-ingesting when slug suffix changed
+    if [[ "$force" != "true" && "$source" == "youtube" && -n "$id_or_path" ]]; then
+        if manifest_has_video_id "$id_or_path"; then
+            log "SKIP: video_id=$id_or_path already in manifest"
+            echo "skip"
+            return 0
+        fi
+    fi
     if [[ "$force" != "true" ]] && manifest_has_key "$r2_key"; then
         log "SKIP: $r2_key already in manifest (use --force to override)"
         echo "skip"
@@ -593,6 +611,13 @@ PYEOF
             log "WARNING: file no longer exists: $id_or_path — skipping"
             (( still_failed++ )) || true
             continue
+        fi
+
+        # For youtube source the batch 'id' field is the video_id
+        if [[ "$source" == "youtube" ]]; then
+            OPT_VIDEO_ID="$id_or_path"
+        else
+            OPT_VIDEO_ID=""
         fi
 
         local result
