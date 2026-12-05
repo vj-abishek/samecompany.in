@@ -992,30 +992,6 @@
   },
   {
     "source": "youtube",
-    "id": "JOPkZsvGQbA",
-    "title": "Gul",
-    "artist": "Anuv Jain",
-    "language": "hindi",
-    "blocks": [
-      "morning",
-      "flow"
-    ],
-    "weight": 7
-  },
-  {
-    "source": "youtube",
-    "id": "Q1cmdsDNKuE",
-    "title": "BAARISHEIN",
-    "artist": "Anuv Jain",
-    "language": "hindi",
-    "blocks": [
-      "flow",
-      "evening"
-    ],
-    "weight": 7
-  },
-  {
-    "source": "youtube",
     "id": "PaXKf0JEzEA",
     "title": "Comptine d'un autre été",
     "artist": "Yann Tiersen",
@@ -1560,6 +1536,18 @@
   },
   {
     "source": "youtube",
+    "id": "oUOZ3OZac1I",
+    "title": "Vizhi Veekura",
+    "artist": "Sai Abhyankkar",
+    "language": "tamil",
+    "blocks": [
+      "flow",
+      "evening"
+    ],
+    "weight": 8
+  },
+  {
+    "source": "youtube",
     "id": "YBSBk4rSSa4",
     "title": "Visiri",
     "artist": "Darbuka Siva",
@@ -1704,13 +1692,49 @@
   },
   {
     "source": "youtube",
-    "id": "m8_wuycQRAE",
-    "title": "Mazaak",
-    "artist": "Anuv Jain",
-    "language": "hindi",
+    "id": "5gWsDY7rf8w",
+    "title": "Yaaraiyum Ivlo Azhaga",
+    "artist": "Vivek-Mervin",
+    "language": "tamil",
+    "blocks": [
+      "flow",
+      "evening"
+    ],
+    "weight": 8
+  },
+  {
+    "source": "youtube",
+    "id": "QUDYpdFzwQQ",
+    "title": "Mental Manadhil",
+    "artist": "A.R. Rahman",
+    "language": "tamil",
     "blocks": [
       "morning",
       "flow"
+    ],
+    "weight": 9
+  },
+  {
+    "source": "youtube",
+    "id": "shx181dOikw",
+    "title": "Azhagiye",
+    "artist": "A.R. Rahman",
+    "language": "tamil",
+    "blocks": [
+      "evening",
+      "night"
+    ],
+    "weight": 9
+  },
+  {
+    "source": "youtube",
+    "id": "Y3-PeuQ7nvY",
+    "title": "Yaanji",
+    "artist": "Sam C.S. ft. Anirudh Ravichander",
+    "language": "tamil",
+    "blocks": [
+      "flow",
+      "evening"
     ],
     "weight": 8
   }

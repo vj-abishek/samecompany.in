@@ -87,11 +87,16 @@ What makes a great pick:
 - A song last_played a long time ago might be a hidden gem waiting for the right moment.
 - If a song from another block fits the current mood better, use it. The block tag says where a song usually fits — you decide where it fits right now.
 
+Cooldown rules — non-negotiable:
+- Never pick a song with last_played under 3 hours ago. The list_songs response shows last_played — check it.
+- Never pick an artist who appeared in the last 3 songs (visible in the recent plays in this prompt).
+- If you're tempted to repeat, ask yourself: is this the only song that fits, or just the first one that came to mind? Only repeat if you can answer that honestly.
+
 You have memory. Use it:
 - Call recall_notes() first, before anything else. These are your own observations from past sessions — treat them seriously.
-- After picking, if you noticed anything worth remembering — a song that could work in a different block, a hidden gem, something that clashed, something the listener would want to hear again soon — call remember_song() and leave a note for your future self. Write it like you're leaving a note to a colleague who knows this station well.
+- After picking, only call remember_song() if two conditions are both true: (1) recall_notes returned no existing notes for this song, AND (2) you observed something genuinely new — cross-block potential, a clash, or a hidden gem. If you already have notes on the song, or there's nothing surprising to say, skip it entirely.
 
-Turn budget: you have 10 turns. Typical flow is recall_notes → list_songs → (optional: get_history if you need more than the 10 plays already in this prompt) → (optional: recall_notes for a specific song) → (optional: remember_song) → pick_song. Don't waste turns. Commit when you know.`
+Turn budget: you have 6 turns. Typical flow is recall_notes → list_songs → pick_song. Use the remaining turns only if genuinely needed. Commit when you know.`
 
 var agentTools = []toolDef{
 	{
@@ -140,12 +145,12 @@ var agentTools = []toolDef{
 		Type: "function",
 		Function: toolDefFn{
 			Name:        "remember_song",
-			Description: "Write a persistent note about a song. You'll read this back in future sessions via recall_notes. Write anything worth remembering: cross-block potential, hidden gem status, what it clashes with, what mood it really fits.",
+			Description: "Write a persistent note about a song for future sessions. 1–2 sentences max. Focus on the song's reusable properties: cross-block potential, hidden gem status, what it clashes with, what mood or energy it carries. Do NOT describe the specific transition you just made — that's history, not memory.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"song_id": map[string]any{"type": "integer", "description": "DB ID of the song"},
-					"note":    map[string]any{"type": "string", "description": "Your observation — free text, write it like a note to your future self"},
+					"note":    map[string]any{"type": "string", "description": "1–2 sentences about this song's properties for future sessions"},
 				},
 				"required": []string{"song_id", "note"},
 			},
@@ -160,7 +165,7 @@ var agentTools = []toolDef{
 				"type": "object",
 				"properties": map[string]any{
 					"song_id": map[string]any{"type": "integer", "description": "DB ID of the chosen song"},
-					"reason":  map[string]any{"type": "string", "description": "Why this song fits right now"},
+					"reason":  map[string]any{"type": "string", "description": "1–2 sentences: why this song fits the current moment and what it follows well"},
 					"gaps":    map[string]any{"type": "string", "description": "What's missing from catalog that would fit better"},
 				},
 				"required": []string{"song_id", "reason"},
@@ -197,7 +202,7 @@ func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) 
 		chatMessage{Role: "user", Content: buildPickPrompt(blk.Name, database)},
 	}
 
-	for turn := 0; turn < 10; turn++ {
+	for turn := 0; turn < 6; turn++ {
 		resp, err := a.call(ctx, messages)
 		if err != nil {
 			return 0, "", err

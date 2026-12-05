@@ -31,9 +31,11 @@ type Scheduler struct {
 	videoLookup   map[string]string // r2_key → youtube video_id
 	lastHeartbeat time.Time
 	lastBlockName string
-	skipCh        chan struct{}
-	agent         *Agent
-	pickInFlight  atomic.Bool
+	skipCh           chan struct{}
+	preWarmCh        chan string
+	preWarmForSongID uint
+	agent            *Agent
+	pickInFlight     atomic.Bool
 
 	// pre-download: next song is fetched to local disk while current song plays
 	preDL struct {
@@ -53,7 +55,8 @@ func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey, hlsDir, videoLo
 		bucket:   bucket,
 		fallback: fallbackKey,
 		hlsDir:   hlsDir,
-		skipCh:   make(chan struct{}, 1),
+		skipCh:    make(chan struct{}, 1),
+		preWarmCh: make(chan string, 1),
 	}
 	s.loadVideoLookup(videoLookupPath)
 	if key := os.Getenv("AI_API_KEY"); key != "" {
@@ -121,6 +124,11 @@ func (s *Scheduler) writeNowPlaying(song db.Song, show, reason string) {
 // SkipCh returns the channel FFmpeg listens on to kill the current song.
 func (s *Scheduler) SkipCh() <-chan struct{} {
 	return s.skipCh
+}
+
+// PreWarmCh returns the channel FFmpeg listens on to start the next song early.
+func (s *Scheduler) PreWarmCh() <-chan string {
+	return s.preWarmCh
 }
 
 type songWithWeight struct {
@@ -344,6 +352,20 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		s.startPickNext(currentBlock, state.CurrentSongID)
 	}
 
+	// Pre-warm: start FFmpeg B ~15s early so it has segments ready when A exits.
+	// Only fires once per song (tracked by preWarmForSongID) and only when the
+	// pre-downloaded file is already on disk.
+	if s.preWarmForSongID != state.CurrentSongID && remaining > 0 && remaining <= 15*time.Second && state.NextSongID != nil {
+		if path := s.peekPreDownload(*state.NextSongID); path != "" {
+			s.preWarmForSongID = state.CurrentSongID
+			select {
+			case s.preWarmCh <- path:
+				slog.Info("pre-warm: starting next ffmpeg early", "song_id", *state.NextSongID, "remaining", remaining.Round(time.Second))
+			default:
+			}
+		}
+	}
+
 	// Update current song in DB when it's done (NextURL also does this, but keeping
 	// DB in sync helps heartbeats show the right song)
 	if remaining <= 0 && state.NextSongID != nil {
@@ -525,6 +547,17 @@ func (s *Scheduler) startPreDownload(ctx context.Context, songID uint, r2Key str
 		s.preDL.mu.Unlock()
 		slog.Info("pre-download complete", "r2_key", r2Key)
 	}()
+}
+
+// peekPreDownload returns the pre-downloaded path for songID without consuming it.
+// Returns "" if the download is not yet complete.
+func (s *Scheduler) peekPreDownload(songID uint) string {
+	s.preDL.mu.Lock()
+	defer s.preDL.mu.Unlock()
+	if s.preDL.songID == songID && s.preDL.path != "" {
+		return s.preDL.path
+	}
+	return ""
 }
 
 // consumePreDownload returns the pre-downloaded local file path for songID

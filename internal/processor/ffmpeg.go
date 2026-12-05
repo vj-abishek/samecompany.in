@@ -2,12 +2,12 @@ package processor
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -20,84 +20,134 @@ func New(hlsDir string) *FFmpeg {
 	return &FFmpeg{hlsDir: hlsDir}
 }
 
-// Run loops forever: asks nextURL for the song to play, runs FFmpeg with that URL,
-// then immediately asks for the next one. Each FFmpeg invocation plays one song and
-// exits naturally; append_list keeps the HLS playlist continuous across invocations.
-// skipCh signals Run to kill the current FFmpeg process immediately (skip the song).
-func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string, error), skipCh <-chan struct{}) {
+// Run loops forever playing songs. nextURL supplies each song's URL.
+// preWarmCh delivers the next song's local path ~15s early so FFmpeg B
+// starts before FFmpeg A exits, eliminating the gap between songs.
+// onNewProcess is called with the first segment name of each pre-warmed
+// process so the uploader can inject #EXT-X-DISCONTINUITY before it.
+// skipCh signals Run to kill the current song immediately.
+func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string, error), skipCh <-chan struct{}, preWarmCh <-chan string, onNewProcess func(string)) {
 	if err := os.MkdirAll(f.hlsDir, 0755); err != nil {
 		slog.Error("failed to create hls dir", "err", err)
 		return
 	}
+
+	type preWarmed struct {
+		cmd *exec.Cmd
+		url string
+	}
+	var next *preWarmed
 
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 
-		url, err := nextURL(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
+		var url string
+		var cmd *exec.Cmd
+
+		if next != nil {
+			// B was started early while A was still playing — step into it.
+			url = next.url
+			cmd = next.cmd
+			next = nil
+		} else {
+			u, err := nextURL(ctx)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				slog.Error("nextURL failed", "err", err)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+				continue
 			}
-			slog.Error("nextURL failed", "err", err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(2 * time.Second):
+			url = u
+			startNum := time.Now().Unix()/2 + 1
+			slog.Info("starting ffmpeg", "start_number", startNum)
+			cmd = f.buildCmd(ctx, url, strconv.FormatInt(startNum, 10))
+			if err := cmd.Start(); err != nil {
+				slog.Error("ffmpeg start failed", "err", err)
+				cleanLocalFile(url)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+				continue
 			}
-			continue
 		}
 
-		// Epoch-based start number ensures segments are globally unique and
-		// monotonically increasing across FFmpeg restarts. Combined with
-		// append_list this keeps the HLS playlist continuous — no gap/buffering
-		// between songs.
-		startNum := strconv.FormatInt(time.Now().Unix()/2+1, 10)
-		slog.Info("starting ffmpeg", "start_number", startNum)
-		cmd := f.buildCmd(ctx, url, startNum)
+		waitDone := make(chan error, 1)
+		go func() { waitDone <- cmd.Wait() }()
 
-		// Watch for skip signal: send SIGTERM so FFmpeg finishes its current
-		// HLS segment cleanly before exiting — no corrupt segments, no buffering.
-		// done is closed when FFmpeg exits so the goroutine unblocks even when
-		// neither a skip nor a shutdown is pending (natural song end).
-		var skipped atomic.Bool
-		skipDone := make(chan struct{})
-		done := make(chan struct{})
-		go func() {
-			defer close(skipDone)
+		var skipped bool
+
+	waitLoop:
+		for {
 			select {
 			case <-skipCh:
-				skipped.Store(true)
+				skipped = true
 				if cmd.Process != nil {
 					slog.Info("skip signal — sending SIGTERM to ffmpeg")
 					cmd.Process.Signal(syscall.SIGTERM)
 				}
-			case <-ctx.Done():
-			case <-done:
-			}
-		}()
+				// Kill pre-warmed B too — it hasn't been announced to listeners yet.
+				if next != nil {
+					next.cmd.Process.Signal(syscall.SIGTERM)
+					next.cmd.Wait()
+					cleanLocalFile(next.url)
+					next = nil
+				}
+				<-waitDone
+				break waitLoop
 
-		err = cmd.Run()
-		close(done)
-		<-skipDone
+			case preURL := <-preWarmCh:
+				bStartNum := time.Now().Unix()/2 + 1
+				bSeg := fmt.Sprintf("seg%d.ts", bStartNum)
+				slog.Info("pre-warming next ffmpeg", "start_number", bStartNum)
+				bCmd := f.buildCmd(ctx, preURL, strconv.FormatInt(bStartNum, 10))
+				if err := bCmd.Start(); err != nil {
+					slog.Error("pre-warm ffmpeg start failed", "err", err)
+					cleanLocalFile(preURL)
+					// A keeps playing; B will start normally after A exits.
+					continue
+				}
+				if onNewProcess != nil {
+					onNewProcess(bSeg)
+				}
+				next = &preWarmed{cmd: bCmd, url: preURL}
+				// Keep waiting for A to finish naturally.
+
+			case err := <-waitDone:
+				if err != nil && !skipped {
+					slog.Error("ffmpeg exited with error", "err", err)
+				} else {
+					slog.Info("ffmpeg finished song")
+				}
+				break waitLoop
+
+			case <-ctx.Done():
+				if next != nil {
+					next.cmd.Process.Signal(syscall.SIGTERM)
+					next.cmd.Wait()
+					cleanLocalFile(next.url)
+				}
+				return
+			}
+		}
+
 		cleanLocalFile(url)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
-			if skipped.Load() {
-				slog.Info("ffmpeg song skipped gracefully")
-				continue
-			}
-			slog.Error("ffmpeg exited with error", "err", err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(2 * time.Second):
-			}
-		} else {
-			slog.Info("ffmpeg finished song")
+		if skipped {
+			slog.Info("ffmpeg song skipped gracefully")
+			// Error delay only on unexpected exits.
+			continue
 		}
 	}
 }

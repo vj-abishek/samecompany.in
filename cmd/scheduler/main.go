@@ -97,11 +97,17 @@ func main() {
 
 	var wg sync.WaitGroup
 
-	// 1. FFmpeg: runs one song per invocation, calls sched.NextURL for each
+	up := uploader.New(uploader.Config{
+		HLSDir:  hlsDir,
+		Bucket:  hlsBucket,
+		Prefix:  getEnv("R2_HLS_PREFIX", "hls/"),
+	}, s3c)
+
+	// 1. FFmpeg: pre-warmed by scheduler 15s before each song ends
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ffmpeg.Run(ctx, sched.NextURL, sched.SkipCh())
+		ffmpeg.Run(ctx, sched.NextURL, sched.SkipCh(), sched.PreWarmCh(), up.MarkDiscontinuityBefore)
 	}()
 
 	// 2. HLS segment watcher (diagnostic)
@@ -111,13 +117,6 @@ func main() {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		up := uploader.New(uploader.Config{
-			HLSDir:      hlsDir,
-			Bucket:      hlsBucket,
-			Prefix:      getEnv("R2_HLS_PREFIX", "hls/"),
-			WindowSize:  10,
-			RetainExtra: 3,
-		}, s3c)
 		up.Run(ctx)
 	}()
 
