@@ -230,15 +230,12 @@ let hls, recoveryAttempts = 0;
 function createHls() {
   hls = new Hls({
     enableWorker: true,
-    // Keep 2–3 segments of buffer; don't chase the live edge aggressively.
-    // A tight liveSyncDuration (< segment length) forces hls.js to speed up
-    // playback to catch up, which pitch-shifts audio and sounds robotic.
-    liveSyncDuration: 12,
-    liveMaxLatencyDuration: 24,
-    maxBufferLength: 30,
+    lowLatencyMode: false,       // radio — latency irrelevant, stability is everything
+    liveSyncDuration: 30,        // stay 30s behind live (15 segments); wide safety margin
+    liveMaxLatencyDuration: 90,  // only chase/jump if >90s behind (buffer truly expired)
+    maxBufferLength: 60,         // build up to 60s of forward buffer
     backBufferLength: 30,
-    // Disable automatic playback-rate nudging — let the buffer absorb jitter.
-    nudgeMaxRetry: 0,
+    nudgeMaxRetry: 0,            // no playback-rate nudging — prevents pitch shift
   });
   hls.loadSource(SRC);
   hls.attachMedia(video);
@@ -267,15 +264,18 @@ const player = new Plyr(video, {
 });
 // Keep now-playing visible at all times — song info is context, not a control.
 
-// On a live HLS stream, resuming from pause fails because the buffered range
-// has expired. Jump to the live edge so play actually starts.
-// Also unmute here — covers the mobile case where the first user gesture
-// that enables audio is the play tap itself, not the unmute prompt.
+// On resume from a long pause the buffered range has expired — seek to live.
+// Only jump when the buffer is genuinely empty at currentTime, not just because
+// we drifted a few seconds from the target sync position.
 player.on('play', () => {
   if (hadUserGesture) unmute();
-  if (hls && hls.liveSyncPosition != null && video.currentTime < hls.liveSyncPosition - 5) {
-    video.currentTime = hls.liveSyncPosition;
+  if (!hls || hls.liveSyncPosition == null) return;
+  const buf = video.buffered;
+  let inBuffer = false;
+  for (let i = 0; i < buf.length; i++) {
+    if (video.currentTime >= buf.start(i) - 0.5 && video.currentTime <= buf.end(i)) { inBuffer = true; break; }
   }
+  if (!inBuffer) video.currentTime = hls.liveSyncPosition;
 });
 
 let bufferShowTimer = null;
