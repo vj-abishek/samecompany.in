@@ -2,6 +2,7 @@ package uploader
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"log/slog"
 	"os"
@@ -29,6 +30,9 @@ type Config struct {
 	// RetainExtra is how many extra segments to keep in R2 beyond the window
 	// to cover players still holding an older playlist.
 	RetainExtra int
+	// SegmentSeconds is the -hls_time value passed to FFmpeg (default 6).
+	// Used to compute the R2 deletion grace period accurately.
+	SegmentSeconds int
 	// RetryMax is the maximum number of PUT attempts per object (default 3).
 	RetryMax int
 	// RetryDelay is the base delay for exponential backoff (default 1s).
@@ -47,6 +51,9 @@ func (c *Config) setDefaults() {
 	}
 	if c.RetainExtra == 0 {
 		c.RetainExtra = 3
+	}
+	if c.SegmentSeconds == 0 {
+		c.SegmentSeconds = 6
 	}
 }
 
@@ -171,9 +178,50 @@ func (u *Uploader) uploadSegment(ctx context.Context, name string) error {
 	return u.putObject(ctx, path, u.cfg.Prefix+name, "video/MP2T", "public, max-age=31536000, immutable")
 }
 
+// uploadPlaylist reads the local playlist and uploads it to R2 — but only if
+// every segment it references has already been confirmed in R2. If the playlist
+// contains a segment not yet uploaded (race: FFmpeg wrote the next segment and
+// updated playlist.m3u8 before we could upload it), we skip this cycle. The
+// next poll (500ms later) will retry after uploading the missing segment.
 func (u *Uploader) uploadPlaylist(ctx context.Context) error {
 	path := filepath.Join(u.cfg.HLSDir, "playlist.m3u8")
-	return u.putObject(ctx, path, u.cfg.Prefix+"playlist.m3u8", "application/vnd.apple.mpegurl", "public, max-age=2, s-maxage=2")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+
+	u.mu.Lock()
+	for _, seg := range playlistSegments(data) {
+		if !u.seenLocal[seg] {
+			u.mu.Unlock()
+			slog.Debug("uploader: playlist references unconfirmed segment, deferring", "seg", seg)
+			return nil
+		}
+	}
+	u.mu.Unlock()
+
+	r := bytes.NewReader(data)
+	_, err = u.s3c.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(u.cfg.Bucket),
+		Key:           aws.String(u.cfg.Prefix + "playlist.m3u8"),
+		Body:          r,
+		ContentLength: aws.Int64(int64(len(data))),
+		ContentType:   aws.String("application/vnd.apple.mpegurl"),
+		CacheControl:  aws.String("public, max-age=2, s-maxage=2"),
+	})
+	return err
+}
+
+// playlistSegments returns the basename of every .ts segment in a playlist.
+func playlistSegments(data []byte) []string {
+	var segs []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasSuffix(line, ".ts") {
+			segs = append(segs, filepath.Base(line))
+		}
+	}
+	return segs
 }
 
 // putObject uploads a local file to R2 with retries and exponential backoff.
@@ -221,8 +269,10 @@ func (u *Uploader) scheduleExpiredSegments() {
 		return
 	}
 
-	// Safety delay: (window + extra) × segment_duration (2s)
-	grace := time.Duration(u.cfg.WindowSize+u.cfg.RetainExtra) * 2 * time.Second
+	// Keep each segment in R2 for (window + extra) full segment durations after
+	// it leaves the playlist, plus 60s safety margin for slow/buffering clients.
+	// Example with defaults: (10+3)*6 + 60 = 138s grace → ~3 min total R2 life.
+	grace := time.Duration(u.cfg.WindowSize+u.cfg.RetainExtra)*time.Duration(u.cfg.SegmentSeconds)*time.Second + 60*time.Second
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -292,30 +342,11 @@ func (u *Uploader) cleanR2(ctx context.Context) {
 	}
 }
 
-// shutdown drains pending R2 segment deletions (best-effort, short timeout).
-func (u *Uploader) shutdown(ctx context.Context) {
-	slog.Info("uploader: flushing final playlist to R2")
-	shutCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	_ = u.uploadPlaylist(shutCtx)
-
-	slog.Info("uploader: deleting all tracked R2 segments")
-	u.mu.Lock()
-	segs := make([]string, len(u.uploadedSeq))
-	copy(segs, u.uploadedSeq)
-	u.mu.Unlock()
-
-	for _, seg := range segs {
-		u.s3c.DeleteObject(shutCtx, &s3.DeleteObjectInput{
-			Bucket: aws.String(u.cfg.Bucket),
-			Key:    aws.String(u.cfg.Prefix + seg),
-		})
-	}
-	// Delete playlist from R2.
-	for _, key := range []string{u.cfg.Prefix + "playlist.m3u8"} {
-		u.s3c.DeleteObject(shutCtx, &s3.DeleteObjectInput{
-			Bucket: aws.String(u.cfg.Bucket),
-			Key:    aws.String(key),
-		})
-	}
+// shutdown is intentionally a no-op: the last R2 playlist and segments uploaded
+// during normal operation are consistent (playlist only references confirmed R2
+// segments). Uploading a new playlist on shutdown would reference segments whose
+// uploads were just canceled by ctx, causing 404s for active players.
+// R2 lifecycle rules handle cleanup of orphaned segments from previous runs.
+func (u *Uploader) shutdown(_ context.Context) {
+	slog.Info("uploader: shutdown — leaving R2 state intact for new instance")
 }
