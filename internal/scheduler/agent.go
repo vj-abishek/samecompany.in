@@ -359,7 +359,7 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 		Artist     string
 		BlockName  string
 		PlayCount  int
-		LastPlayed *time.Time
+		LastPlayed *string
 	}
 
 	q := database.Table("block_songs").
@@ -380,7 +380,15 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	for _, r := range rows {
 		e := entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, Block: r.BlockName, PlayCount: r.PlayCount}
 		if r.LastPlayed != nil {
-			e.LastPlayed = r.LastPlayed.Format("2006-01-02 15:04")
+			for _, layout := range []string{"2006-01-02T15:04:05Z", "2006-01-02 15:04:05", "2006-01-02T15:04:05-07:00"} {
+				if t, err := time.Parse(layout, *r.LastPlayed); err == nil {
+					e.LastPlayed = t.Format("2006-01-02 15:04")
+					break
+				}
+			}
+			if e.LastPlayed == "" {
+				e.LastPlayed = *r.LastPlayed
+			}
 		}
 		entries = append(entries, e)
 	}

@@ -9,9 +9,18 @@
 		file_server
 	}
 
-	# Playlist and now-playing must never be cached — they change every 2s.
-	@live path *.m3u8 /now-playing.json
-	handle @live {
+	# Playlist: correct MIME type so every browser/player recognises it as HLS.
+	@playlist path *.m3u8
+	handle @playlist {
+		header Cache-Control "no-store"
+		header Content-Type "application/vnd.apple.mpegurl; charset=utf-8"
+		root * /tmp/hls
+		file_server
+	}
+
+	# now-playing must never be cached — changes every 2s.
+	@nowplaying path /now-playing.json
+	handle @nowplaying {
 		header Cache-Control "no-store"
 		root * /tmp/hls
 		file_server
