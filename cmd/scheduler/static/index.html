@@ -208,10 +208,11 @@
 
 <div id="unmute-prompt">Tap to unmute</div>
 
+<script src="/config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.min.js"></script>
 <script>
-const SRC = '/playlist.m3u8';
+const SRC = window.SC_R2_BASE + '/playlist.m3u8';
 const video        = document.getElementById('player');
 const npEl         = document.getElementById('now-playing');
 const npLink       = document.getElementById('np-link');
@@ -231,9 +232,9 @@ function createHls() {
   hls = new Hls({
     enableWorker: true,
     lowLatencyMode: false,       // radio — latency irrelevant, stability is everything
-    liveSyncDuration: 30,        // stay 30s behind live (15 segments); wide safety margin
-    liveMaxLatencyDuration: 90,  // only chase/jump if >90s behind (buffer truly expired)
-    maxBufferLength: 60,         // build up to 60s of forward buffer
+    liveSyncDuration: 6,          // stay ~3 segments behind live
+    liveMaxLatencyDuration: 20,   // only jump if >20s behind
+    maxBufferLength: 30,          // 30s forward buffer
     backBufferLength: 30,
     nudgeMaxRetry: 0,            // no playback-rate nudging — prevents pitch shift
   });
@@ -333,7 +334,7 @@ video.addEventListener('pause', () => { if ('mediaSession' in navigator) navigat
 let lastTitle = '';
 async function fetchNowPlaying() {
   try {
-    const r = await fetch('/now-playing.json?t=' + Date.now());
+    const r = await fetch(window.SC_R2_BASE + '/now-playing.json?t=' + Date.now());
     if (!r.ok) return;
     const d = await r.json();
     if (!d.title || d.title === lastTitle) return;

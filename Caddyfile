@@ -1,32 +1,13 @@
 :80 {
-	header Access-Control-Allow-Origin *
+	handle /healthz {
+		respond 200
+	}
 
-	# .ts segments are immutable — cache for 1 hour at Cloudflare and clients.
-	@segments path *.ts
-	handle @segments {
-		header Cache-Control "public, max-age=3600, immutable"
+	handle /config.js {
 		root * /tmp/hls
 		file_server
 	}
 
-	# Playlist: correct MIME type so every browser/player recognises it as HLS.
-	@playlist path *.m3u8
-	handle @playlist {
-		header Cache-Control "no-store"
-		header Content-Type "application/vnd.apple.mpegurl; charset=utf-8"
-		root * /tmp/hls
-		file_server
-	}
-
-	# now-playing must never be cached — changes every 2s.
-	@nowplaying path /now-playing.json
-	handle @nowplaying {
-		header Cache-Control "no-store"
-		root * /tmp/hls
-		file_server
-	}
-
-	# Everything else (player UI) from the static bundle
 	handle {
 		root * /app/static
 		file_server

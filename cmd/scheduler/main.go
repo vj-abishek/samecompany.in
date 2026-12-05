@@ -25,6 +25,7 @@ import (
 	"samecompany/internal/db"
 	"samecompany/internal/processor"
 	"samecompany/internal/scheduler"
+	"samecompany/internal/uploader"
 )
 
 // manifestEntry mirrors the JSON written by ingest.sh
@@ -73,7 +74,17 @@ func main() {
 
 	hlsDir := getEnv("HLS_DIR", "/tmp/hls")
 	bucket := mustEnv("R2_BUCKET_NAME")
+	hlsBucket := mustEnv("R2_HLS_BUCKET_NAME")
+	r2PublicBase := mustEnv("R2_HLS_PUBLIC_BASE") // e.g. https://pub-xxx.r2.dev/hls
 	fallback := mustEnv("FALLBACK_R2_KEY")
+
+	if err := os.MkdirAll(hlsDir, 0755); err != nil {
+		log.Fatalf("mkdir hls: %v", err)
+	}
+	configJS := fmt.Sprintf("window.SC_R2_BASE=%q;\n", r2PublicBase)
+	if err := os.WriteFile(filepath.Join(hlsDir, "config.js"), []byte(configJS), 0644); err != nil {
+		log.Fatalf("write config.js: %v", err)
+	}
 
 	s3c := newS3Client()
 
@@ -95,6 +106,20 @@ func main() {
 
 	// 2. HLS segment watcher (diagnostic)
 	go ffmpeg.WatchSegments(ctx)
+
+	// 3. R2 HLS uploader
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		up := uploader.New(uploader.Config{
+			HLSDir:      hlsDir,
+			Bucket:      hlsBucket,
+			Prefix:      getEnv("R2_HLS_PREFIX", "hls/"),
+			WindowSize:  10,
+			RetainExtra: 3,
+		}, s3c)
+		up.Run(ctx)
+	}()
 
 	// 4. Scheduler tick loop (state tracking + heartbeats)
 	wg.Add(1)
