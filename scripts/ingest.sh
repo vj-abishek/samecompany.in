@@ -211,6 +211,7 @@ transcode() {
             -ar 44100 -r 30 -s 1280x720 \
             -pix_fmt yuv420p -shortest \
             -af "$audio_filters" \
+            -movflags +faststart \
             "$output" -loglevel warning
     else
         ffmpeg -y -i "$input" \
@@ -218,6 +219,7 @@ transcode() {
             -ar 44100 -r 30 -s 1280x720 \
             -pix_fmt yuv420p \
             -af "$audio_filters" \
+            -movflags +faststart \
             "$output" -loglevel warning
     fi
 }
