@@ -36,9 +36,9 @@ type toolCallFn struct {
 }
 
 type chatRequest struct {
-	Model    string        `json:"model"`
-	Messages []chatMessage `json:"messages"`
-	Tools    []toolDef     `json:"tools"`
+	Model    string `json:"model"`
+	Messages []any  `json:"messages"` // chatMessage or json.RawMessage (preserves thought_signature)
+	Tools    []toolDef `json:"tools"`
 }
 
 type toolDef struct {
@@ -54,9 +54,14 @@ type toolDefFn struct {
 
 type chatResponse struct {
 	Choices []struct {
-		Message      chatMessage `json:"message"`
-		FinishReason string      `json:"finish_reason"`
+		Message      json.RawMessage `json:"message"` // kept raw so thought_signature round-trips intact
+		FinishReason string          `json:"finish_reason"`
 	} `json:"choices"`
+}
+
+// parsedMsg is used only to extract tool calls from a raw API response.
+type parsedMsg struct {
+	ToolCalls []toolCall `json:"tool_calls"`
 }
 
 const systemPrompt = `You are the music director for Same Company — a Tamil radio station for students and working professionals in South India. Your one job is to make the listener's day better.
@@ -174,16 +179,18 @@ func newAgent(baseURL, apiKey, model string) *Agent {
 		baseURL: baseURL,
 		apiKey:  apiKey,
 		model:   model,
-		client:  &http.Client{Timeout: 20 * time.Second},
+		client:  &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
 // PickNext runs the agent loop and returns the validated song ID.
 // Max 10 turns; any error signals the caller to fall back to weightedPick.
 func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) (uint, error) {
-	messages := []chatMessage{
-		{Role: "system", Content: systemPrompt},
-		{Role: "user", Content: fmt.Sprintf("Current block is %q. Pick the next song to play.", blk.Name)},
+	// []any holds chatMessage (our outbound turns) and json.RawMessage (API responses).
+	// Keeping API responses raw preserves Gemini's thought_signature on re-send.
+	messages := []any{
+		chatMessage{Role: "system", Content: systemPrompt},
+		chatMessage{Role: "user", Content: fmt.Sprintf("Current block is %q. Pick the next song to play.", blk.Name)},
 	}
 
 	for turn := 0; turn < 10; turn++ {
@@ -194,14 +201,19 @@ func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) 
 		if len(resp.Choices) == 0 {
 			return 0, fmt.Errorf("empty choices")
 		}
-		msg := resp.Choices[0].Message
-		messages = append(messages, msg)
 
-		if len(msg.ToolCalls) == 0 {
+		rawMsg := resp.Choices[0].Message
+		messages = append(messages, rawMsg) // append verbatim — thought_signature intact
+
+		var parsed parsedMsg
+		if err := json.Unmarshal(rawMsg, &parsed); err != nil {
+			return 0, err
+		}
+		if len(parsed.ToolCalls) == 0 {
 			return 0, fmt.Errorf("agent stopped without calling pick_song")
 		}
 
-		for _, tc := range msg.ToolCalls {
+		for _, tc := range parsed.ToolCalls {
 			result, done, songID, err := a.execTool(tc.Function.Name, tc.Function.Arguments, database, blk.Name)
 			if err != nil {
 				return 0, err
@@ -367,7 +379,7 @@ func recallNotesJSON(database *gorm.DB, songID uint) (string, error) {
 	return string(b), nil
 }
 
-func (a *Agent) call(ctx context.Context, messages []chatMessage) (*chatResponse, error) {
+func (a *Agent) call(ctx context.Context, messages []any) (*chatResponse, error) {
 	body, err := json.Marshal(chatRequest{Model: a.model, Messages: messages, Tools: agentTools})
 	if err != nil {
 		return nil, err
