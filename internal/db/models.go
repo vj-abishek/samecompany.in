@@ -49,6 +49,17 @@ type PlayHistory struct {
 	PlayedAt time.Time `gorm:"autoCreateTime;index"`
 }
 
+// SongNote is a persistent observation the agent writes about a song.
+// It reads these back before picking to build intuition across sessions.
+// Block context (if relevant) is written into the note text itself, not a column.
+type SongNote struct {
+	ID        uint      `gorm:"primaryKey;autoIncrement"`
+	SongID    uint      `gorm:"not null;index"`
+	Song      Song
+	Note      string    `gorm:"not null"`
+	CreatedAt time.Time `gorm:"index"`
+}
+
 type StreamState struct {
 	ID             uint  `gorm:"primaryKey"`
 	CurrentBlockID uint  `gorm:"not null"`

@@ -28,6 +28,7 @@ func Open(path string) (*gorm.DB, error) {
 		&RJDrop{},
 		&PlayHistory{},
 		&StreamState{},
+		&SongNote{},
 	); err != nil {
 		return nil, err
 	}

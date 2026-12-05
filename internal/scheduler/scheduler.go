@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -31,6 +32,8 @@ type Scheduler struct {
 	lastHeartbeat time.Time
 	lastBlockName string
 	skipCh        chan struct{}
+	agent         *Agent
+	pickInFlight  atomic.Bool
 
 	// pre-download: next song is fetched to local disk while current song plays
 	preDL struct {
@@ -52,6 +55,16 @@ func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey, hlsDir, videoLo
 		skipCh:   make(chan struct{}, 1),
 	}
 	s.loadVideoLookup(videoLookupPath)
+	if key := os.Getenv("AI_API_KEY"); key != "" {
+		baseURL := os.Getenv("AI_BASE_URL")
+		model := os.Getenv("AI_MODEL")
+		if baseURL != "" && model != "" {
+			s.agent = newAgent(baseURL, key, model)
+			slog.Info("agent picker enabled", "model", model)
+		} else {
+			slog.Warn("AI_API_KEY set but AI_BASE_URL/AI_MODEL missing — agent disabled")
+		}
+	}
 	return s
 }
 
@@ -313,20 +326,11 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		return nil
 	}
 
-	// Pre-pick next song 30s before current ends, and start downloading it to
-	// local disk so FFmpeg can start instantly with no R2 network startup lag.
-	if remaining <= 30*time.Second && state.NextSongID == nil {
-		next, err := s.pickSong(currentBlock.ID)
-		if err != nil {
-			slog.Warn("block exhausted — fallback will play next", "block", currentBlock.Name)
-			return nil
-		}
-		state.NextSongID = &next.ID
-		if err := s.db.Save(&state).Error; err != nil {
-			return err
-		}
-		slog.Info("next up", "song", next.Title, "artist", next.Artist, "in", remaining.Round(time.Second))
-		s.startPreDownload(context.Background(), next.ID, next.R2Key)
+	// Pre-pick next song as soon as the current one starts playing.
+	// This gives the full song duration as lead time — critical for short songs
+	// where a 30s window would leave no room for the agent + pre-download.
+	if state.NextSongID == nil {
+		s.startPickNext(currentBlock, state.CurrentSongID)
 	}
 
 	// Update current song in DB when it's done (NextURL also does this, but keeping
@@ -404,6 +408,67 @@ func (s *Scheduler) emitHeartbeat(now time.Time, info any) {
 		}
 		slog.Info("stream status", args...)
 	}
+}
+
+// startPickNext selects the next song in the background (agent if available,
+// else weightedPick) and writes NextSongID to DB, then starts the pre-download.
+// The pickInFlight flag prevents duplicate goroutines across consecutive ticks.
+// forSongID is the CurrentSongID at the time of the call; the goroutine aborts
+// if the song has already advanced by the time it tries to commit.
+func (s *Scheduler) startPickNext(blk *db.Block, forSongID uint) {
+	if !s.pickInFlight.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.pickInFlight.Store(false)
+
+		var song *db.Song
+		if s.agent != nil {
+			aCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if id, err := s.agent.PickNext(aCtx, blk, s.db); err == nil {
+				var s2 db.Song
+				if s.db.First(&s2, id).Error == nil {
+					song = &s2
+					slog.Info("agent picked", "song", s2.Title, "artist", s2.Artist)
+				} else {
+					slog.Warn("agent returned unknown song_id, falling back", "id", id)
+				}
+			} else {
+				slog.Warn("agent pick failed, falling back", "err", err)
+			}
+		}
+
+		if song == nil {
+			var err error
+			song, err = s.pickSong(blk.ID)
+			if err != nil {
+				slog.Warn("block exhausted — fallback will play next", "block", blk.Name)
+				return
+			}
+		}
+
+		// Re-read state from DB; NextURL may have already set NextSongID or
+		// advanced to a different song while the agent was thinking.
+		var state db.StreamState
+		if err := s.db.First(&state, 1).Error; err != nil {
+			return
+		}
+		if state.NextSongID != nil {
+			return
+		}
+		if state.CurrentSongID != forSongID {
+			slog.Warn("discarding stale agent pick — song already advanced", "picked_for", forSongID, "current", state.CurrentSongID)
+			return
+		}
+		state.NextSongID = &song.ID
+		if err := s.db.Save(&state).Error; err != nil {
+			slog.Error("startPickNext save state", "err", err)
+			return
+		}
+		slog.Info("next up", "song", song.Title, "artist", song.Artist)
+		s.startPreDownload(context.Background(), song.ID, song.R2Key)
+	}()
 }
 
 // startPreDownload downloads r2Key to a temp file in the background.
