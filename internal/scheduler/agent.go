@@ -81,13 +81,15 @@ Night (9pm–midnight) — Everything slows down. Pick songs that give the liste
 What makes a great pick:
 - The last song matters. Build on it or contrast it intentionally — never ignore it.
 - Scan the last 5–6 songs. Same artist twice? Same energy three in a row? Same era? Break the pattern — surprise without jarring.
-- Avoid replaying the same artist back-to-back. Variety keeps the station alive.
-- Don't repeat songs played in the last hour.
+- Avoid playing the same artist back-to-back. Variety keeps the station alive.
+- Two kinds of intentional repeats are allowed: a replay (same song again immediately, because it just hit that hard) and a repeat later in the block (same song comes back after a few others). Both are fine. What's not fine: repeating because nothing better came to mind. If you repeat, say why in your reason.
+- High play_count means crowd favorite, not overplayed. If the moment calls for it, lean in.
+- A song last_played a long time ago might be a hidden gem waiting for the right moment.
 - If a song from another block fits the current mood better, use it. The block tag says where a song usually fits — you decide where it fits right now.
 
 You have memory. Use it:
 - Call recall_notes() first, before anything else. These are your own observations from past sessions — treat them seriously.
-- After picking, if you noticed anything worth remembering — a song that could work in a different block, a hidden gem, something that clashed — call remember_song() and leave a note for your future self. Write it like you're leaving a note to a colleague who knows this station well.
+- After picking, if you noticed anything worth remembering — a song that could work in a different block, a hidden gem, something that clashed, something the listener would want to hear again soon — call remember_song() and leave a note for your future self. Write it like you're leaving a note to a colleague who knows this station well.
 
 Turn budget: you have 10 turns. Typical flow is recall_notes → get_history → list_songs → (optional: recall_notes for a specific song) → (optional: remember_song) → pick_song. Don't waste turns. Commit when you know.`
 
@@ -110,7 +112,7 @@ var agentTools = []toolDef{
 		Type: "function",
 		Function: toolDefFn{
 			Name:        "get_history",
-			Description: "Returns the last N songs played on the station, most recent first.",
+			Description: "Returns the last N songs played on the station, most recent first. Each entry includes song_id — use it if you want to deliberately pick a repeat.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -124,7 +126,7 @@ var agentTools = []toolDef{
 		Type: "function",
 		Function: toolDefFn{
 			Name:        "list_songs",
-			Description: "Songs available to play. Pass a block name to filter or empty string for the full catalog.",
+			Description: "Songs available to play. Pass a block name to filter or empty string for the full catalog. Returns play_count and last_played for each song so you can spot crowd favorites and hidden gems.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -168,10 +170,11 @@ var agentTools = []toolDef{
 }
 
 type Agent struct {
-	baseURL string
-	apiKey  string
-	model   string
-	client  *http.Client
+	baseURL    string
+	apiKey     string
+	model      string
+	client     *http.Client
+	lastReason string // captured from pick_song during execTool
 }
 
 func newAgent(baseURL, apiKey, model string) *Agent {
@@ -183,23 +186,24 @@ func newAgent(baseURL, apiKey, model string) *Agent {
 	}
 }
 
-// PickNext runs the agent loop and returns the validated song ID.
+// PickNext runs the agent loop and returns the song ID and the reason the agent gave.
 // Max 10 turns; any error signals the caller to fall back to weightedPick.
-func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) (uint, error) {
+func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) (uint, string, error) {
+	a.lastReason = ""
 	// []any holds chatMessage (our outbound turns) and json.RawMessage (API responses).
 	// Keeping API responses raw preserves Gemini's thought_signature on re-send.
 	messages := []any{
 		chatMessage{Role: "system", Content: systemPrompt},
-		chatMessage{Role: "user", Content: fmt.Sprintf("Current block is %q. Pick the next song to play.", blk.Name)},
+		chatMessage{Role: "user", Content: buildPickPrompt(blk.Name, database)},
 	}
 
 	for turn := 0; turn < 10; turn++ {
 		resp, err := a.call(ctx, messages)
 		if err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		if len(resp.Choices) == 0 {
-			return 0, fmt.Errorf("empty choices")
+			return 0, "", fmt.Errorf("empty choices")
 		}
 
 		rawMsg := resp.Choices[0].Message
@@ -207,16 +211,16 @@ func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) 
 
 		var parsed parsedMsg
 		if err := json.Unmarshal(rawMsg, &parsed); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		if len(parsed.ToolCalls) == 0 {
-			return 0, fmt.Errorf("agent stopped without calling pick_song")
+			return 0, "", fmt.Errorf("agent stopped without calling pick_song")
 		}
 
 		for _, tc := range parsed.ToolCalls {
 			result, done, songID, err := a.execTool(tc.Function.Name, tc.Function.Arguments, database, blk.Name)
 			if err != nil {
-				return 0, err
+				return 0, "", err
 			}
 			messages = append(messages, chatMessage{
 				Role:       "tool",
@@ -224,11 +228,11 @@ func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) 
 				ToolCallID: tc.ID,
 			})
 			if done {
-				return songID, nil
+				return songID, a.lastReason, nil
 			}
 		}
 	}
-	return 0, fmt.Errorf("agent exceeded 10 turns without picking")
+	return 0, "", fmt.Errorf("agent exceeded 10 turns without picking")
 }
 
 // execTool dispatches a single tool call. Returns (result json, done, songID, err).
@@ -281,14 +285,44 @@ func (a *Agent) execTool(name, argsJSON string, database *gorm.DB, blockName str
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 			return "", false, 0, err
 		}
+		a.lastReason = args.Reason
 		a.logPick(blockName, database, uint(args.SongID), args.Reason, args.Gaps)
 		return `{"ok":true}`, true, uint(args.SongID), nil
 	}
 	return `{"error":"unknown tool"}`, false, 0, nil
 }
 
+// buildPickPrompt constructs the opening user message with current song and
+// recent play history inline, so the agent knows what NOT to pick without
+// spending a tool call turn on get_history first.
+func buildPickPrompt(blockName string, database *gorm.DB) string {
+	var state db.StreamState
+	database.Preload("CurrentSong").First(&state, 1)
+
+	var recent []db.PlayHistory
+	database.Preload("Song").Order("played_at desc").Limit(10).Find(&recent)
+
+	msg := fmt.Sprintf("Current block: %q.\n", blockName)
+
+	if state.CurrentSong.Title != "" {
+		msg += fmt.Sprintf("Currently playing: %q by %s.\n", state.CurrentSong.Title, state.CurrentSong.Artist)
+	}
+
+	if len(recent) > 0 {
+		msg += "Recent plays:\n"
+		for _, r := range recent {
+			msg += fmt.Sprintf("  - %q by %s\n", r.Song.Title, r.Song.Artist)
+		}
+		msg += "Replay or repeat only if it's intentional — not because nothing better came to mind.\n"
+	}
+
+	msg += "\nPick the next song."
+	return msg
+}
+
 func historyJSON(database *gorm.DB, n int) (string, error) {
 	type entry struct {
+		SongID   uint   `json:"song_id"`
 		Title    string `json:"title"`
 		Artist   string `json:"artist"`
 		PlayedAt string `json:"played_at"`
@@ -300,6 +334,7 @@ func historyJSON(database *gorm.DB, n int) (string, error) {
 	entries := make([]entry, 0, len(rows))
 	for _, r := range rows {
 		entries = append(entries, entry{
+			SongID:   r.SongID,
 			Title:    r.Song.Title,
 			Artist:   r.Song.Artist,
 			PlayedAt: r.PlayedAt.Format("2006-01-02 15:04"),
@@ -311,22 +346,28 @@ func historyJSON(database *gorm.DB, n int) (string, error) {
 
 func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	type entry struct {
-		ID     uint   `json:"id"`
-		Title  string `json:"title"`
-		Artist string `json:"artist"`
-		Block  string `json:"block"`
+		ID        uint   `json:"id"`
+		Title     string `json:"title"`
+		Artist    string `json:"artist"`
+		Block     string `json:"block"`
+		PlayCount int    `json:"play_count"`
+		LastPlayed string `json:"last_played,omitempty"`
 	}
 	type row struct {
-		SongID    uint
-		Title     string
-		Artist    string
-		BlockName string
+		SongID     uint
+		Title      string
+		Artist     string
+		BlockName  string
+		PlayCount  int
+		LastPlayed *time.Time
 	}
 
 	q := database.Table("block_songs").
-		Select("block_songs.song_id, songs.title, songs.artist, blocks.name as block_name").
+		Select("block_songs.song_id, songs.title, songs.artist, blocks.name as block_name, "+
+			"COALESCE(ph.play_count, 0) as play_count, ph.last_played").
 		Joins("JOIN songs ON songs.id = block_songs.song_id AND songs.deleted_at IS NULL").
-		Joins("JOIN blocks ON blocks.id = block_songs.block_id AND blocks.deleted_at IS NULL")
+		Joins("JOIN blocks ON blocks.id = block_songs.block_id AND blocks.deleted_at IS NULL").
+		Joins("LEFT JOIN (SELECT song_id, COUNT(*) as play_count, MAX(played_at) as last_played FROM play_histories GROUP BY song_id) ph ON ph.song_id = block_songs.song_id")
 	if blockName != "" {
 		q = q.Where("blocks.name = ?", blockName)
 	}
@@ -337,7 +378,11 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 
 	entries := make([]entry, 0, len(rows))
 	for _, r := range rows {
-		entries = append(entries, entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, Block: r.BlockName})
+		e := entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, Block: r.BlockName, PlayCount: r.PlayCount}
+		if r.LastPlayed != nil {
+			e.LastPlayed = r.LastPlayed.Format("2006-01-02 15:04")
+		}
+		entries = append(entries, e)
 	}
 	b, _ := json.Marshal(entries)
 	return string(b), nil

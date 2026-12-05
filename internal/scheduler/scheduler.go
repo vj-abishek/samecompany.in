@@ -41,6 +41,7 @@ type Scheduler struct {
 		path   string // local file path when ready, "" otherwise
 		songID uint
 		done   chan struct{} // closed when download completes
+		reason string       // agent's reason for picking the next song
 	}
 }
 
@@ -81,13 +82,23 @@ func (s *Scheduler) loadVideoLookup(path string) {
 	slog.Info("loaded video lookup", "entries", len(s.videoLookup))
 }
 
-func (s *Scheduler) writeNowPlaying(song db.Song) {
+func (s *Scheduler) consumeNextReason() string {
+	s.preDL.mu.Lock()
+	defer s.preDL.mu.Unlock()
+	r := s.preDL.reason
+	s.preDL.reason = ""
+	return r
+}
+
+func (s *Scheduler) writeNowPlaying(song db.Song, show, reason string) {
 	type nowPlaying struct {
 		Title   string `json:"title"`
 		Artist  string `json:"artist"`
 		VideoID string `json:"video_id,omitempty"`
+		Show    string `json:"show,omitempty"`
+		Reason  string `json:"reason,omitempty"`
 	}
-	np := nowPlaying{Title: song.Title, Artist: song.Artist}
+	np := nowPlaying{Title: song.Title, Artist: song.Artist, Show: show, Reason: reason}
 	if s.videoLookup != nil {
 		np.VideoID = s.videoLookup[song.R2Key]
 	}
@@ -196,7 +207,7 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 			s.db.Save(&state)
 			dur := time.Duration(nextSong.DurationSecs) * time.Second
 			slog.Info("now playing", "song", nextSong.Title, "artist", nextSong.Artist, "block", currentBlock.Name, "duration", dur.Round(time.Second))
-			s.writeNowPlaying(nextSong)
+			s.writeNowPlaying(nextSong, currentBlock.Name, s.consumeNextReason())
 		} else {
 			// Record current song as played before picking a fresh one — otherwise
 			// pickSong's cycle-reset exclusion can't see it and may re-pick the same song.
@@ -255,7 +266,7 @@ func (s *Scheduler) startFreshURL(ctx context.Context, blk *db.Block, now time.T
 	if saveErr := s.saveState(blk.ID, song.ID, now); saveErr != nil {
 		slog.Error("saveState", "err", saveErr)
 	}
-	s.writeNowPlaying(*song)
+	s.writeNowPlaying(*song, blk.Name, "")
 	return r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
 }
 
@@ -350,6 +361,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		}
 		dur := time.Duration(nextSong.DurationSecs) * time.Second
 		slog.Info("now playing", "song", nextSong.Title, "artist", nextSong.Artist, "block", currentBlock.Name, "duration", dur.Round(time.Second))
+		s.writeNowPlaying(nextSong, currentBlock.Name, s.consumeNextReason())
 	}
 
 	return nil
@@ -426,11 +438,14 @@ func (s *Scheduler) startPickNext(blk *db.Block, forSongID uint) {
 		if s.agent != nil {
 			aCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
-			if id, err := s.agent.PickNext(aCtx, blk, s.db); err == nil {
+			if id, agentReason, err := s.agent.PickNext(aCtx, blk, s.db); err == nil {
 				var s2 db.Song
 				if s.db.First(&s2, id).Error == nil {
 					song = &s2
 					slog.Info("agent picked", "song", s2.Title, "artist", s2.Artist)
+					s.preDL.mu.Lock()
+					s.preDL.reason = agentReason
+					s.preDL.mu.Unlock()
 				} else {
 					slog.Warn("agent returned unknown song_id, falling back", "id", id)
 				}

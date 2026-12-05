@@ -55,32 +55,7 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 		// between songs.
 		startNum := strconv.FormatInt(time.Now().Unix()/2+1, 10)
 		slog.Info("starting ffmpeg", "start_number", startNum)
-		cmd := exec.CommandContext(ctx,
-			"ffmpeg",
-			"-loglevel", "info",
-			// Normalize MP4 edit-list timestamps so PTS always starts at 0.
-			// Without this, copied AAC timestamps can jump mid-playlist and
-			// cause players to mute briefly at segment boundaries.
-			// Note: discardcorrupt is intentionally omitted — it drops valid
-			// reference frames on copy pipelines, causing blurry/pixelated video.
-			"-fflags", "+genpts",
-			"-avoid_negative_ts", "make_zero",
-			"-re",
-			"-protocol_whitelist", "file,http,https,tcp,tls,crypto",
-			"-i", url,
-			"-c:v", "copy",
-			"-c:a", "copy",
-			"-f", "hls",
-			"-hls_time", "2",
-			"-hls_list_size", "30",
-			"-hls_flags", "append_list+delete_segments+independent_segments+omit_endlist",
-			"-start_number", startNum,
-			"-hls_segment_filename", f.hlsDir+"/seg%d.ts",
-			f.hlsDir+"/playlist.m3u8",
-		)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Env = ffmpegEnv()
+		cmd := f.buildCmd(ctx, url, startNum)
 
 		// Watch for skip signal: send SIGTERM so FFmpeg finishes its current
 		// HLS segment cleanly before exiting — no corrupt segments, no buffering.
@@ -125,6 +100,36 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 			slog.Info("ffmpeg finished song")
 		}
 	}
+}
+
+func (f *FFmpeg) buildCmd(ctx context.Context, url, startNum string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx,
+		"ffmpeg",
+		"-loglevel", "info",
+		// Normalize MP4 edit-list timestamps so PTS always starts at 0.
+		// Without this, copied AAC timestamps can jump mid-playlist and
+		// cause players to mute briefly at segment boundaries.
+		// Note: discardcorrupt is intentionally omitted — it drops valid
+		// reference frames on copy pipelines, causing blurry/pixelated video.
+		"-fflags", "+genpts",
+		"-avoid_negative_ts", "make_zero",
+		"-re",
+		"-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+		"-i", url,
+		"-c:v", "copy",
+		"-c:a", "copy",
+		"-f", "hls",
+		"-hls_time", "2",
+		"-hls_list_size", "30",
+		"-hls_flags", "append_list+delete_segments+independent_segments+omit_endlist",
+		"-start_number", startNum,
+		"-hls_segment_filename", f.hlsDir+"/seg%d.ts",
+		f.hlsDir+"/playlist.m3u8",
+	)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = ffmpegEnv()
+	return cmd
 }
 
 // cleanLocalFile removes a pre-downloaded temp file after FFmpeg is done with it.

@@ -56,18 +56,27 @@
     animation: pulse 2s ease-in-out infinite;
   }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+  #show-name {
+    font-family: var(--font-mono); font-size: 0.6rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    color: rgba(255,255,255,0.4);
+    margin-left: 0.6rem;
+    transition: opacity 0.4s;
+  }
+  #show-name:empty { display: none; }
 
   #now-playing {
     position: fixed; bottom: 68px; left: 0; right: 0;
     background: rgba(0,0,0,0.75);
     border-top: 1px solid rgba(255,255,255,0.06);
     padding: 0.55rem 1rem;
-    display: flex; align-items: center; gap: 1rem;
+    display: flex; flex-direction: column; gap: 0.3rem;
     font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
     overflow: hidden; z-index: 10;
     transition: opacity 0.4s;
   }
+  #now-playing .np-row { display: flex; align-items: center; gap: 1rem; overflow: hidden; min-width: 0; }
   #now-playing .np-label { color: rgba(255,255,255,0.28); flex-shrink: 0; }
   #now-playing .np-link {
     display: flex; align-items: center; gap: 0.75rem;
@@ -94,6 +103,19 @@
   #now-playing .np-link:not([href="#"]) .np-yt-icon { display: block; }
   #now-playing .np-link:not([href="#"]):hover .np-yt-icon { opacity: 0.8; }
   #now-playing.fade { opacity: 0; }
+  #np-reason {
+    font-family: var(--font-mono); font-size: 0.55rem;
+    letter-spacing: 0.04em; text-transform: none;
+    color: rgba(255,255,255,0.22);
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden;
+    padding-left: 0.25rem;
+    visibility: hidden; max-height: 0;
+  }
+  #np-reason.visible { visibility: visible; max-height: none; }
+  @media (max-width: 480px) {
+    #np-reason { -webkit-line-clamp: 1; }
+  }
 
   #unmute-prompt {
     display: none;
@@ -130,21 +152,25 @@
     <span class="dot"></span>
     <span>Live</span>
   </div>
+  <span id="show-name"></span>
 </div>
 
 <video id="player" playsinline></video>
 
 <div id="now-playing">
-  <span class="np-label">Now playing</span>
-  <a class="np-link" id="np-link" href="#" target="_blank" rel="noopener">
-    <span class="np-title" id="np-title">—</span>
-    <span class="np-sep" id="np-sep" style="display:none">·</span>
-    <span class="np-artist" id="np-artist"></span>
-    <svg class="np-yt-icon" width="14" height="10" viewBox="0 0 14 10" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <rect width="14" height="10" rx="2" fill="#FF0000"/>
-      <path d="M5.5 7V3L9.5 5L5.5 7Z" fill="white"/>
-    </svg>
-  </a>
+  <div class="np-row">
+    <span class="np-label">Now playing</span>
+    <a class="np-link" id="np-link" href="#" target="_blank" rel="noopener">
+      <span class="np-title" id="np-title">—</span>
+      <span class="np-sep" id="np-sep" style="display:none">·</span>
+      <span class="np-artist" id="np-artist"></span>
+      <svg class="np-yt-icon" width="14" height="10" viewBox="0 0 14 10" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="14" height="10" rx="2" fill="#FF0000"/>
+        <path d="M5.5 7V3L9.5 5L5.5 7Z" fill="white"/>
+      </svg>
+    </a>
+  </div>
+  <span id="np-reason"></span>
 </div>
 
 <div id="buffer-loader">
@@ -166,8 +192,12 @@ const npLink       = document.getElementById('np-link');
 const npTitle      = document.getElementById('np-title');
 const npSep        = document.getElementById('np-sep');
 const npArtist     = document.getElementById('np-artist');
+const npReason     = document.getElementById('np-reason');
+const showNameEl   = document.getElementById('show-name');
 const unmutePrompt = document.getElementById('unmute-prompt');
 const bufferLoader = document.getElementById('buffer-loader');
+
+const SHOW_LABELS = { morning: 'Morning', flow: 'Flow', evening: 'Evening', night: 'Late Night' };
 
 let hls, recoveryAttempts = 0;
 
@@ -289,6 +319,16 @@ async function fetchNowPlaying() {
     else { npArtist.textContent = ''; npSep.style.display = 'none'; }
 
     npLink.href = d.video_id ? 'https://youtube.com/watch?v=' + d.video_id : '#';
+
+    showNameEl.textContent = SHOW_LABELS[d.show] || '';
+
+    if (d.reason) {
+      npReason.textContent = d.reason;
+      npReason.classList.add('visible');
+    } else {
+      npReason.textContent = '';
+      npReason.classList.remove('visible');
+    }
 
     npEl.classList.remove('fade');
     updateMediaSession(d);
