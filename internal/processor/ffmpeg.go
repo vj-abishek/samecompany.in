@@ -53,7 +53,7 @@ func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string,
 		// monotonically increasing across FFmpeg restarts. Combined with
 		// append_list this keeps the HLS playlist continuous — no gap/buffering
 		// between songs.
-		startNum := strconv.FormatInt(time.Now().Unix()/6+1, 10)
+		startNum := strconv.FormatInt(time.Now().Unix()/2+1, 10)
 		slog.Info("starting ffmpeg", "start_number", startNum)
 		cmd := exec.CommandContext(ctx,
 			"ffmpeg",
