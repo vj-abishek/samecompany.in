@@ -381,24 +381,44 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 		LastPlayed *string
 	}
 
-	q := database.Table("block_songs").
-		Select("block_songs.song_id, songs.title, songs.artist, blocks.name as block_name, "+
-			"COALESCE(ph.play_count, 0) as play_count, ph.last_played").
-		Joins("JOIN songs ON songs.id = block_songs.song_id AND songs.deleted_at IS NULL").
-		Joins("JOIN blocks ON blocks.id = block_songs.block_id AND blocks.deleted_at IS NULL").
-		Joins("LEFT JOIN (SELECT song_id, COUNT(*) as play_count, MAX(played_at) as last_played FROM play_histories GROUP BY song_id) ph ON ph.song_id = block_songs.song_id").
-		Order("COALESCE(ph.play_count, 0) DESC, RANDOM()").
-		Limit(60)
-	if blockName != "" {
-		q = q.Where("blocks.name = ?", blockName)
+	base := func() *gorm.DB {
+		q := database.Table("block_songs").
+			Select("block_songs.song_id, songs.title, songs.artist, blocks.name as block_name, "+
+				"COALESCE(ph.play_count, 0) as play_count, ph.last_played").
+			Joins("JOIN songs ON songs.id = block_songs.song_id AND songs.deleted_at IS NULL").
+			Joins("JOIN blocks ON blocks.id = block_songs.block_id AND blocks.deleted_at IS NULL").
+			Joins("LEFT JOIN (SELECT song_id, COUNT(*) as play_count, MAX(played_at) as last_played FROM play_histories GROUP BY song_id) ph ON ph.song_id = block_songs.song_id")
+		if blockName != "" {
+			q = q.Where("blocks.name = ?", blockName)
+		}
+		return q
 	}
-	var rows []row
-	if err := q.Scan(&rows).Error; err != nil {
+
+	// Top 40 by play count — proven crowd favorites always visible.
+	var top []row
+	if err := base().Order("COALESCE(ph.play_count, 0) DESC").Limit(40).Scan(&top).Error; err != nil {
 		return "", err
 	}
 
-	entries := make([]entry, 0, len(rows))
-	for _, r := range rows {
+	// Collect IDs of the top set so we can exclude them below.
+	topIDs := make([]uint, 0, len(top))
+	for _, r := range top {
+		topIDs = append(topIDs, r.SongID)
+	}
+
+	// 40 random songs from the rest — hidden gems and new additions get a chance.
+	var rest []row
+	restQ := base().Order("RANDOM()").Limit(40)
+	if len(topIDs) > 0 {
+		restQ = restQ.Where("block_songs.song_id NOT IN ?", topIDs)
+	}
+	if err := restQ.Scan(&rest).Error; err != nil {
+		return "", err
+	}
+
+	all := append(top, rest...)
+	entries := make([]entry, 0, len(all))
+	for _, r := range all {
 		e := entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, PlayCount: r.PlayCount}
 		if blockName == "" {
 			e.Block = r.BlockName

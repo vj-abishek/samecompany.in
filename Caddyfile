@@ -8,6 +8,13 @@
 		file_server
 	}
 
+	handle /now-playing.json {
+		root * /tmp/hls
+		file_server
+		header Cache-Control "no-store"
+		header Access-Control-Allow-Origin "*"
+	}
+
 	handle {
 		root * /app/static
 		file_server

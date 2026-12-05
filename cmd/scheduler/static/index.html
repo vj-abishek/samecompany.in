@@ -131,9 +131,9 @@
   }
   #np-reason.visible { visibility: visible; max-height: none; }
 
-  /* iOS doesn't allow JS volume control — hide the slider on touch devices */
+  /* iOS doesn't allow JS volume control — hide only the slider, keep the mute button */
   @media (pointer: coarse) {
-    .plyr__volume { display: none !important; }
+    .plyr__volume input[type=range] { display: none !important; }
   }
 
   @media (max-width: 600px) {
@@ -334,7 +334,7 @@ video.addEventListener('pause', () => { if ('mediaSession' in navigator) navigat
 let lastTitle = '';
 async function fetchNowPlaying() {
   try {
-    const r = await fetch(window.SC_R2_BASE + '/now-playing.json?t=' + Date.now());
+    const r = await fetch('/now-playing.json?t=' + Date.now());
     if (!r.ok) return;
     const d = await r.json();
     if (!d.title || d.title === lastTitle) return;

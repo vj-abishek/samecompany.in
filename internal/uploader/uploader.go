@@ -67,8 +67,6 @@ type Uploader struct {
 	uploadErrors      int
 	lastSegmentAt     time.Time
 
-	// now-playing.json dedup
-	lastNowPlayingMod time.Time
 }
 
 func New(cfg Config, s3c *s3.Client) *Uploader {
@@ -166,8 +164,6 @@ func (u *Uploader) poll(ctx context.Context) {
 		u.scheduleExpiredSegments()
 	}
 
-	// Upload now-playing.json if it has changed (non-critical, best-effort).
-	u.maybeUploadNowPlaying(ctx)
 }
 
 func (u *Uploader) uploadSegment(ctx context.Context, name string) error {
@@ -178,27 +174,6 @@ func (u *Uploader) uploadSegment(ctx context.Context, name string) error {
 func (u *Uploader) uploadPlaylist(ctx context.Context) error {
 	path := filepath.Join(u.cfg.HLSDir, "playlist.m3u8")
 	return u.putObject(ctx, path, u.cfg.Prefix+"playlist.m3u8", "application/vnd.apple.mpegurl", "public, max-age=2, s-maxage=2")
-}
-
-func (u *Uploader) maybeUploadNowPlaying(ctx context.Context) {
-	path := filepath.Join(u.cfg.HLSDir, "now-playing.json")
-	info, err := os.Stat(path)
-	if err != nil {
-		return
-	}
-	u.mu.Lock()
-	last := u.lastNowPlayingMod
-	u.mu.Unlock()
-	if !info.ModTime().After(last) {
-		return
-	}
-	if err := u.putObject(ctx, path, u.cfg.Prefix+"now-playing.json", "application/json", "no-store"); err != nil {
-		slog.Warn("uploader: now-playing upload failed", "err", err)
-		return
-	}
-	u.mu.Lock()
-	u.lastNowPlayingMod = info.ModTime()
-	u.mu.Unlock()
 }
 
 // putObject uploads a local file to R2 with retries and exponential backoff.
@@ -336,8 +311,8 @@ func (u *Uploader) shutdown(ctx context.Context) {
 			Key:    aws.String(u.cfg.Prefix + seg),
 		})
 	}
-	// Delete playlist and now-playing from R2.
-	for _, key := range []string{u.cfg.Prefix + "playlist.m3u8", u.cfg.Prefix + "now-playing.json"} {
+	// Delete playlist from R2.
+	for _, key := range []string{u.cfg.Prefix + "playlist.m3u8"} {
 		u.s3c.DeleteObject(shutCtx, &s3.DeleteObjectInput{
 			Bucket: aws.String(u.cfg.Bucket),
 			Key:    aws.String(key),

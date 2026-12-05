@@ -119,7 +119,7 @@ func (f *FFmpeg) buildCmd(ctx context.Context, url, startNum string) *exec.Cmd {
 		"-c:v", "copy",
 		"-c:a", "copy",
 		"-f", "hls",
-		"-hls_time", "2",
+		"-hls_time", "6",
 		"-hls_list_size", "10",
 		"-hls_flags", "append_list+delete_segments+independent_segments+omit_endlist+temp_file",
 		"-start_number", startNum,
