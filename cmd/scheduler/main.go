@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"gorm.io/gorm"
 
 	"samecompany/internal/db"
+	"samecompany/internal/hub"
 	"samecompany/internal/processor"
 	"samecompany/internal/scheduler"
 	"samecompany/internal/uploader"
@@ -88,14 +90,82 @@ func main() {
 
 	s3c := newS3Client()
 
+	h := hub.New()
+
+	// Pre-seed hub with the last now-playing from disk so clients that connect
+	// before the next song change still get an immediate snapshot.
+	if data, err := os.ReadFile(filepath.Join(hlsDir, "now-playing.json")); err == nil {
+		h.SetLast(hub.Event{Name: "now-playing", Data: data})
+	}
+
 	videoLookupPath := filepath.Join(filepath.Dir(dbPath), "video_lookup.json")
-	sched := scheduler.New(database, s3c, bucket, fallback, hlsDir, videoLookupPath)
+	sched := scheduler.New(database, s3c, bucket, fallback, hlsDir, videoLookupPath, h)
 	ffmpeg := processor.New(hlsDir)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
 	var wg sync.WaitGroup
+
+	// 0. SSE HTTP server
+	sseAddr := getEnv("SSE_ADDR", ":8081")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "SSE not supported", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+
+		ch := h.Connect()
+		defer h.Disconnect(ch)
+
+		// Send snapshot: last now-playing + current count
+		if last := h.Last(); last.Name != "" {
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", last.Name, last.Data)
+		}
+		countData, _ := json.Marshal(map[string]int{"count": h.Count()})
+		fmt.Fprintf(w, "event: listeners\ndata: %s\n\n", countData)
+		flusher.Flush()
+
+		keepalive := time.NewTicker(25 * time.Second)
+		defer keepalive.Stop()
+
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case ev, ok := <-ch:
+				if !ok {
+					return
+				}
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Name, ev.Data)
+				flusher.Flush()
+			case <-keepalive.C:
+				fmt.Fprintf(w, ": keepalive\n\n")
+				flusher.Flush()
+			}
+		}
+	})
+	sseSrv := &http.Server{Addr: sseAddr, Handler: mux}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := sseSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("SSE server error", "err", err)
+		}
+	}()
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		sseSrv.Shutdown(shutCtx)
+	}()
+	slog.Info("SSE server listening", "addr", sseAddr)
 
 	up := uploader.New(uploader.Config{
 		HLSDir:  hlsDir,

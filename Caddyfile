@@ -15,6 +15,13 @@
 		header Access-Control-Allow-Origin "*"
 	}
 
+	handle /events {
+		reverse_proxy localhost:8081 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
 	handle {
 		root * /app/static
 		file_server

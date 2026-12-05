@@ -59,11 +59,14 @@
     color: rgba(255,255,255,0.3);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
+  #nav-right {
+    display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;
+  }
   #live-badge {
     display: flex; align-items: center; gap: 0.4em;
     font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
-    flex-shrink: 0; margin: 0 0.75rem;
+    flex-shrink: 0;
   }
   #live-badge .dot {
     width: 6px; height: 6px; border-radius: 50%;
@@ -79,6 +82,22 @@
     transition: opacity 0.4s;
   }
   #show-name:empty { display: none; }
+  #listener-count {
+    display: none;
+    align-items: center; gap: 0.35em;
+    font-family: var(--font-mono); font-size: 0.6rem;
+    letter-spacing: 0.08em;
+    color: rgba(255,255,255,0.3);
+    flex-shrink: 0;
+  }
+  @keyframes count-bump {
+    0%   { color: rgba(255,255,255,0.3); }
+    35%  { color: rgba(255,255,255,0.75); }
+    100% { color: rgba(255,255,255,0.3); }
+  }
+  #listener-count.bump {
+    animation: count-bump 400ms ease-out forwards;
+  }
 
   #now-playing {
     position: fixed; bottom: 68px; left: 0; right: 0;
@@ -138,7 +157,6 @@
 
   @media (max-width: 600px) {
     #nav .tagline { display: none; }
-    #live-badge { margin: 0 0.5rem; }
     #np-reason { -webkit-line-clamp: 1; }
     #now-playing { padding: 0.5rem 0.75rem; }
   }
@@ -174,18 +192,26 @@
     <span class="wordmark">Same Company</span>
     <span class="tagline">The channel everyone's on.</span>
   </div>
-  <div id="live-badge">
-    <span class="dot"></span>
-    <span>Live</span>
+  <div id="nav-right">
+    <div id="live-badge">
+      <span class="dot"></span>
+      <span>Live</span>
+    </div>
+    <div id="listener-count">
+      <svg width="12" height="8" viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M6 0.5C3 0.5 0.8 3.8 0.8 4C0.8 4.2 3 7.5 6 7.5C9 7.5 11.2 4.2 11.2 4C11.2 3.8 9 0.5 6 0.5Z" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
+        <circle cx="6" cy="4" r="1.5" fill="currentColor"/>
+      </svg>
+      <span id="listener-num"></span>
+    </div>
   </div>
-  <span id="show-name"></span>
 </div>
 
 <video id="player" playsinline></video>
 
 <div id="now-playing">
   <div class="np-row">
-    <span class="np-label">Now playing</span>
+    <span class="np-label" id="show-name">Now playing</span>
     <a class="np-link" id="np-link" href="#" target="_blank" rel="noopener">
       <span class="np-title" id="np-title">—</span>
       <span class="np-sep" id="np-sep" style="display:none">·</span>
@@ -231,12 +257,13 @@ let hls, recoveryAttempts = 0;
 function createHls() {
   hls = new Hls({
     enableWorker: true,
-    lowLatencyMode: false,       // radio — latency irrelevant, stability is everything
-    liveSyncDuration: 6,          // stay ~3 segments behind live
-    liveMaxLatencyDuration: 20,   // only jump if >20s behind
-    maxBufferLength: 30,          // 30s forward buffer
+    lowLatencyMode: false,
+    liveSyncDuration: 15,          // stay 15s behind live — stable buffer for radio
+    liveMaxLatencyDuration: 86400, // never auto-jump; drift handled only on empty-buffer resume
+    maxLiveSyncPlaybackRate: 1,    // never speed up to chase live — prevents pitch shift
+    maxBufferLength: 30,
     backBufferLength: 30,
-    nudgeMaxRetry: 0,            // no playback-rate nudging — prevents pitch shift
+    nudgeMaxRetry: 0,
   });
   hls.loadSource(SRC);
   hls.attachMedia(video);
@@ -293,7 +320,8 @@ function clearStall() { clearTimeout(stallTimer); clearTimeout(reloadTimer); sta
 video.addEventListener('waiting', () => {
   if (stallTimer) return;
   stallTimer = setTimeout(() => {
-    if (hls.liveSyncPosition != null) video.currentTime = hls.liveSyncPosition;
+    // Don't seek — just reload segments from current position to avoid audio cuts.
+    // The play-resume handler handles the empty-buffer case (long pause) separately.
     reloadTimer = setTimeout(() => { clearStall(); hls.stopLoad(); hls.startLoad(-1); }, 6000);
   }, 7000);
 });
@@ -331,42 +359,67 @@ navigator.mediaSession?.setActionHandler('pause', () => { video.pause(); navigat
 video.addEventListener('play',  () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
 video.addEventListener('pause', () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';  });
 
-let lastTitle = '';
-async function fetchNowPlaying() {
-  try {
-    const r = await fetch('/now-playing.json?t=' + Date.now());
-    if (!r.ok) return;
-    const d = await r.json();
-    if (!d.title || d.title === lastTitle) return;
+const listenerCountEl = document.getElementById('listener-count');
+const listenerNumEl   = document.getElementById('listener-num');
+let currentCount = 0;
 
-    npEl.classList.add('fade');
-    await new Promise(res => setTimeout(res, 400));
-
-    npTitle.textContent = d.title;
-    lastTitle = d.title;
-    document.title = d.title + ' — Same Company';
-
-    if (d.artist) { npArtist.textContent = d.artist; npSep.style.display = ''; }
-    else { npArtist.textContent = ''; npSep.style.display = 'none'; }
-
-    npLink.href = d.video_id ? 'https://youtube.com/watch?v=' + d.video_id : '#';
-
-    showNameEl.textContent = SHOW_LABELS[d.show] || '';
-
-    if (d.reason) {
-      npReason.textContent = d.reason;
-      npReason.classList.add('visible');
-    } else {
-      npReason.textContent = '';
-      npReason.classList.remove('visible');
-    }
-
-    npEl.classList.remove('fade');
-    updateMediaSession(d);
-  } catch {}
+function updateListenerCount(count) {
+  const increased = count > currentCount;
+  currentCount = count;
+  if (count < 2) { listenerCountEl.style.display = 'none'; return; }
+  listenerNumEl.textContent = String(count);
+  listenerCountEl.style.display = 'flex';
+  if (increased) {
+    listenerCountEl.classList.remove('bump');
+    void listenerCountEl.offsetWidth;
+    listenerCountEl.classList.add('bump');
+  }
 }
-fetchNowPlaying();
-setInterval(fetchNowPlaying, 6000);
+listenerCountEl.addEventListener('animationend', () => { listenerCountEl.classList.remove('bump'); });
+
+let lastTitle = '';
+async function applyNowPlaying(d) {
+  if (!d.title || d.title === lastTitle) return;
+
+  npEl.classList.add('fade');
+  await new Promise(res => setTimeout(res, 400));
+
+  npTitle.textContent = d.title;
+  lastTitle = d.title;
+  document.title = d.title + ' — Same Company';
+
+  if (d.artist) { npArtist.textContent = d.artist; npSep.style.display = ''; }
+  else { npArtist.textContent = ''; npSep.style.display = 'none'; }
+
+  npLink.href = d.video_id ? 'https://youtube.com/watch?v=' + d.video_id : '#';
+
+  showNameEl.textContent = SHOW_LABELS[d.show] || 'Now playing';
+
+  if (d.reason) {
+    npReason.textContent = d.reason;
+    npReason.classList.add('visible');
+  } else {
+    npReason.textContent = '';
+    npReason.classList.remove('visible');
+  }
+
+  npEl.classList.remove('fade');
+  updateMediaSession(d);
+}
+
+let sseRetryDelay = 1000;
+function connectSSE() {
+  const es = new EventSource('/events');
+  es.addEventListener('now-playing', (e) => { applyNowPlaying(JSON.parse(e.data)); });
+  es.addEventListener('listeners', (e) => { updateListenerCount(JSON.parse(e.data).count); });
+  es.onopen = () => { sseRetryDelay = 1000; };
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectSSE, Math.min(sseRetryDelay, 30000));
+    sseRetryDelay = Math.min(sseRetryDelay * 2, 30000);
+  };
+}
+connectSSE();
 </script>
 </body>
 </html>

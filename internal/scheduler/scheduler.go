@@ -18,6 +18,7 @@ import (
 
 	"samecompany/internal/block"
 	"samecompany/internal/db"
+	"samecompany/internal/hub"
 	"samecompany/internal/r2"
 )
 
@@ -35,6 +36,7 @@ type Scheduler struct {
 	preWarmCh        chan string
 	preWarmForSongID uint
 	agent            *Agent
+	hub              *hub.Hub
 	pickInFlight     atomic.Bool
 
 	// pre-download: next song is fetched to local disk while current song plays
@@ -47,8 +49,9 @@ type Scheduler struct {
 	}
 }
 
-func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey, hlsDir, videoLookupPath string) *Scheduler {
+func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey, hlsDir, videoLookupPath string, h *hub.Hub) *Scheduler {
 	s := &Scheduler{
+		hub:      h,
 		db:       database,
 		s3c:      s3c,
 		presign:  s3.NewPresignClient(s3c),
@@ -118,6 +121,10 @@ func (s *Scheduler) writeNowPlaying(song db.Song, show, reason string) {
 	}
 	if err := os.Rename(tmp, dest); err != nil {
 		slog.Error("now-playing rename", "err", err)
+	}
+	if s.hub != nil {
+		s.hub.Broadcast("now-playing", data)
+		s.hub.SetLast(hub.Event{Name: "now-playing", Data: data})
 	}
 }
 
