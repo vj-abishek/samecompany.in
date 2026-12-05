@@ -1,10 +1,18 @@
 :80 {
 	header Access-Control-Allow-Origin *
-	header Cache-Control no-cache
 
-	# HLS segments, playlist, and now-playing metadata from the FFmpeg output dir
-	@hls path *.m3u8 *.ts /now-playing.json
-	handle @hls {
+	# .ts segments are immutable — cache for 1 hour at Cloudflare and clients.
+	@segments path *.ts
+	handle @segments {
+		header Cache-Control "public, max-age=3600, immutable"
+		root * /tmp/hls
+		file_server
+	}
+
+	# Playlist and now-playing must never be cached — they change every 2s.
+	@live path *.m3u8 /now-playing.json
+	handle @live {
+		header Cache-Control "no-store"
 		root * /tmp/hls
 		file_server
 	}
