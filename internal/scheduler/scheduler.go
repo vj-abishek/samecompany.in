@@ -436,7 +436,7 @@ func (s *Scheduler) startPickNext(blk *db.Block, forSongID uint) {
 
 		var song *db.Song
 		if s.agent != nil {
-			aCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			aCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			if id, agentReason, err := s.agent.PickNext(aCtx, blk, s.db); err == nil {
 				var s2 db.Song

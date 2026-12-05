@@ -91,14 +91,14 @@ You have memory. Use it:
 - Call recall_notes() first, before anything else. These are your own observations from past sessions — treat them seriously.
 - After picking, if you noticed anything worth remembering — a song that could work in a different block, a hidden gem, something that clashed, something the listener would want to hear again soon — call remember_song() and leave a note for your future self. Write it like you're leaving a note to a colleague who knows this station well.
 
-Turn budget: you have 10 turns. Typical flow is recall_notes → get_history → list_songs → (optional: recall_notes for a specific song) → (optional: remember_song) → pick_song. Don't waste turns. Commit when you know.`
+Turn budget: you have 10 turns. Typical flow is recall_notes → list_songs → (optional: get_history if you need more than the 10 plays already in this prompt) → (optional: recall_notes for a specific song) → (optional: remember_song) → pick_song. Don't waste turns. Commit when you know.`
 
 var agentTools = []toolDef{
 	{
 		Type: "function",
 		Function: toolDefFn{
 			Name:        "recall_notes",
-			Description: "Read your own memory about songs. No song_id = last 50 notes across all songs. With song_id = everything you've written about that song.",
+			Description: "Read your own memory about songs. No song_id = last 30 notes across all songs. With song_id = everything you've written about that song.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -112,7 +112,7 @@ var agentTools = []toolDef{
 		Type: "function",
 		Function: toolDefFn{
 			Name:        "get_history",
-			Description: "Returns the last N songs played on the station, most recent first. Each entry includes song_id — use it if you want to deliberately pick a repeat.",
+			Description: "Returns the last N songs played on the station, most recent first. Each entry includes song_id — use it if you want to deliberately pick a repeat. The last 10 plays are already in your task prompt — only call this if you need more.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -182,7 +182,7 @@ func newAgent(baseURL, apiKey, model string) *Agent {
 		baseURL: baseURL,
 		apiKey:  apiKey,
 		model:   model,
-		client:  &http.Client{Timeout: 30 * time.Second},
+		client:  &http.Client{Timeout: 60 * time.Second},
 	}
 }
 
@@ -258,7 +258,9 @@ func (a *Agent) execTool(name, argsJSON string, database *gorm.DB, blockName str
 		return `{"ok":true}`, false, 0, nil
 
 	case "get_history":
-		var args struct{ N int }
+		var args struct {
+			N int `json:"n"`
+		}
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 			return "", false, 0, err
 		}
@@ -344,13 +346,30 @@ func historyJSON(database *gorm.DB, n int) (string, error) {
 	return string(b), nil
 }
 
+func relativeTime(s string) string {
+	for _, layout := range []string{"2006-01-02T15:04:05Z", "2006-01-02 15:04:05", "2006-01-02T15:04:05-07:00"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			d := time.Since(t)
+			switch {
+			case d < time.Hour:
+				return fmt.Sprintf("%dm ago", int(d.Minutes()))
+			case d < 24*time.Hour:
+				return fmt.Sprintf("%dh ago", int(d.Hours()))
+			default:
+				return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+			}
+		}
+	}
+	return s
+}
+
 func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	type entry struct {
-		ID        uint   `json:"id"`
-		Title     string `json:"title"`
-		Artist    string `json:"artist"`
-		Block     string `json:"block"`
-		PlayCount int    `json:"play_count"`
+		ID         uint   `json:"id"`
+		Title      string `json:"title"`
+		Artist     string `json:"artist"`
+		Block      string `json:"block,omitempty"`
+		PlayCount  int    `json:"play_count"`
 		LastPlayed string `json:"last_played,omitempty"`
 	}
 	type row struct {
@@ -367,7 +386,9 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 			"COALESCE(ph.play_count, 0) as play_count, ph.last_played").
 		Joins("JOIN songs ON songs.id = block_songs.song_id AND songs.deleted_at IS NULL").
 		Joins("JOIN blocks ON blocks.id = block_songs.block_id AND blocks.deleted_at IS NULL").
-		Joins("LEFT JOIN (SELECT song_id, COUNT(*) as play_count, MAX(played_at) as last_played FROM play_histories GROUP BY song_id) ph ON ph.song_id = block_songs.song_id")
+		Joins("LEFT JOIN (SELECT song_id, COUNT(*) as play_count, MAX(played_at) as last_played FROM play_histories GROUP BY song_id) ph ON ph.song_id = block_songs.song_id").
+		Order("COALESCE(ph.play_count, 0) DESC, RANDOM()").
+		Limit(60)
 	if blockName != "" {
 		q = q.Where("blocks.name = ?", blockName)
 	}
@@ -378,17 +399,12 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 
 	entries := make([]entry, 0, len(rows))
 	for _, r := range rows {
-		e := entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, Block: r.BlockName, PlayCount: r.PlayCount}
+		e := entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, PlayCount: r.PlayCount}
+		if blockName == "" {
+			e.Block = r.BlockName
+		}
 		if r.LastPlayed != nil {
-			for _, layout := range []string{"2006-01-02T15:04:05Z", "2006-01-02 15:04:05", "2006-01-02T15:04:05-07:00"} {
-				if t, err := time.Parse(layout, *r.LastPlayed); err == nil {
-					e.LastPlayed = t.Format("2006-01-02 15:04")
-					break
-				}
-			}
-			if e.LastPlayed == "" {
-				e.LastPlayed = *r.LastPlayed
-			}
+			e.LastPlayed = relativeTime(*r.LastPlayed)
 		}
 		entries = append(entries, e)
 	}
@@ -402,17 +418,14 @@ func writeNote(database *gorm.DB, songID uint, note string) error {
 
 func recallNotesJSON(database *gorm.DB, songID uint) (string, error) {
 	type noteEntry struct {
-		Song      string `json:"song"`
-		Artist    string `json:"artist"`
-		Note      string `json:"note"`
-		WrittenAt string `json:"written_at"`
+		Song   string `json:"song"`
+		Artist string `json:"artist"`
+		Note   string `json:"note"`
 	}
 
-	q := database.Preload("Song").Order("created_at desc")
+	q := database.Preload("Song").Order("created_at desc").Limit(30)
 	if songID > 0 {
 		q = q.Where("song_id = ?", songID)
-	} else {
-		q = q.Limit(50)
 	}
 	var rows []db.SongNote
 	if err := q.Find(&rows).Error; err != nil {
@@ -422,10 +435,9 @@ func recallNotesJSON(database *gorm.DB, songID uint) (string, error) {
 	entries := make([]noteEntry, 0, len(rows))
 	for _, r := range rows {
 		entries = append(entries, noteEntry{
-			Song:      r.Song.Title,
-			Artist:    r.Song.Artist,
-			Note:      r.Note,
-			WrittenAt: r.CreatedAt.Format("2006-01-02 15:04"),
+			Song:   r.Song.Title,
+			Artist: r.Song.Artist,
+			Note:   r.Note,
 		})
 	}
 	b, _ := json.Marshal(entries)
