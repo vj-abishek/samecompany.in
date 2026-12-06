@@ -23,6 +23,7 @@ import (
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
+	"samecompany/internal/cleaner"
 	"samecompany/internal/db"
 	"samecompany/internal/hub"
 	"samecompany/internal/processor"
@@ -190,7 +191,18 @@ func main() {
 		up.Run(ctx)
 	}()
 
-	// 4. Scheduler tick loop (state tracking + heartbeats)
+	// 4a. R2 HLS segment cleaner (every 4h, deletes .ts older than 2h)
+	cl := cleaner.New(cleaner.Config{
+		Bucket: hlsBucket,
+		Prefix: getEnv("R2_HLS_PREFIX", "hls/"),
+	}, s3c)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		cl.Run(ctx)
+	}()
+
+	// 5. Scheduler tick loop (state tracking + heartbeats)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

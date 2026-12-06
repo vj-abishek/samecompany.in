@@ -403,11 +403,11 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	// Exclude songs played in the last 3 hours — hard cooldown enforced here, not just in prompt.
 	threeHoursAgo := time.Now().UTC().Add(-3 * time.Hour).Format("2006-01-02T15:04:05Z")
 
-	// Top 15 by play count — proven crowd favorites always visible.
+	// Top 5 by play count — a small anchor of proven favorites, not a fixed pool.
 	var top []row
 	if err := base().
 		Where("(ph.last_played IS NULL OR ph.last_played < ?)", threeHoursAgo).
-		Order("COALESCE(ph.play_count, 0) DESC").Limit(15).Scan(&top).Error; err != nil {
+		Order("COALESCE(ph.play_count, 0) DESC").Limit(5).Scan(&top).Error; err != nil {
 		return "", err
 	}
 
@@ -417,11 +417,11 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 		topIDs = append(topIDs, r.SongID)
 	}
 
-	// 25 random songs from the rest — hidden gems and new additions get a chance.
+	// 35 random songs from the rest — the agent discovers variety each pick.
 	var rest []row
 	restQ := base().
 		Where("(ph.last_played IS NULL OR ph.last_played < ?)", threeHoursAgo).
-		Order("RANDOM()").Limit(25)
+		Order("RANDOM()").Limit(35)
 	if len(topIDs) > 0 {
 		restQ = restQ.Where("block_songs.song_id NOT IN ?", topIDs)
 	}
