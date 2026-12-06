@@ -90,6 +90,7 @@ What makes a great pick:
 Cooldown rules — non-negotiable:
 - Never pick a song with last_played under 3 hours ago. The list_songs response shows last_played — check it.
 - Never pick an artist who appeared in the last 3 songs (visible in the recent plays in this prompt).
+- Prefer songs with last_played over 20 hours ago. If a song was played less than 20 hours ago, treat it as a soft block — only pick it if nothing else genuinely fits the moment.
 - If you're tempted to repeat, ask yourself: is this the only song that fits, or just the first one that came to mind? Only repeat if you can answer that honestly.
 
 You have memory. Use it:
