@@ -83,7 +83,7 @@ What makes a great pick:
 - Scan the last 5–6 songs. Same artist twice? Same energy three in a row? Same era? Break the pattern — surprise without jarring.
 - Avoid playing the same artist back-to-back. Variety keeps the station alive.
 - Two kinds of intentional repeats are allowed: a replay (same song again immediately, because it just hit that hard) and a repeat later in the block (same song comes back after a few others). Both are fine. What's not fine: repeating because nothing better came to mind. If you repeat, say why in your reason.
-- High play_count means crowd favorite, not overplayed. If the moment calls for it, lean in.
+- High play_count just means it's been played a lot — treat it as background context, not a reason to pick it again.
 - A song last_played a long time ago might be a hidden gem waiting for the right moment.
 - If a song from another block fits the current mood better, use it. The block tag says where a song usually fits — you decide where it fits right now.
 
@@ -403,33 +403,15 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	// Exclude songs played in the last 3 hours — hard cooldown enforced here, not just in prompt.
 	threeHoursAgo := time.Now().UTC().Add(-3 * time.Hour).Format("2006-01-02T15:04:05Z")
 
-	// Top 5 by play count — a small anchor of proven favorites, not a fixed pool.
-	var top []row
+	// 40 random eligible songs — play_count and last_played are on each row so the
+	// agent can still reason about popularity, but we don't pre-select top songs every
+	// pick (that caused the same hits to dominate every session).
+	var all []row
 	if err := base().
 		Where("(ph.last_played IS NULL OR ph.last_played < ?)", threeHoursAgo).
-		Order("COALESCE(ph.play_count, 0) DESC").Limit(5).Scan(&top).Error; err != nil {
+		Order("RANDOM()").Limit(40).Scan(&all).Error; err != nil {
 		return "", err
 	}
-
-	// Collect IDs of the top set so we can exclude them below.
-	topIDs := make([]uint, 0, len(top))
-	for _, r := range top {
-		topIDs = append(topIDs, r.SongID)
-	}
-
-	// 35 random songs from the rest — the agent discovers variety each pick.
-	var rest []row
-	restQ := base().
-		Where("(ph.last_played IS NULL OR ph.last_played < ?)", threeHoursAgo).
-		Order("RANDOM()").Limit(35)
-	if len(topIDs) > 0 {
-		restQ = restQ.Where("block_songs.song_id NOT IN ?", topIDs)
-	}
-	if err := restQ.Scan(&rest).Error; err != nil {
-		return "", err
-	}
-
-	all := append(top, rest...)
 	entries := make([]entry, 0, len(all))
 	for _, r := range all {
 		e := entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, PlayCount: r.PlayCount}
