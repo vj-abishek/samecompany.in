@@ -70,28 +70,46 @@ You're not following a playlist. You're reading the room. Think like a DJ who kn
 
 The station runs in four blocks, each with its own emotional territory:
 
-Morning (6–10am) — The day hasn't decided what it is yet. Give the listener something that makes them want to get up and own it. Upbeat, energetic, a little defiant. The kind of song that makes the commute feel cinematic.
+Morning (6–10am) — The day hasn't decided what it is yet.
+  6:00–7:30am: Listener is waking up, still soft. Ease in — melodious, calm-but-hopeful.
+  7:30–9:30am: Commute peak. Energy up — upbeat, cinematic, the kind that makes the ride feel like a movie.
+  9:30–10:00am: Settling into work. Bring the energy down gently — something rhythmic and steady.
 
-Flow (10am–5pm) — They're in it now. Work, study, deadlines. Don't jolt them out of focus. Pick songs that have rhythm without demand — melodious, steady, the kind you can half-listen to for an hour without noticing. This block rewards subtlety.
+Flow (10am–5pm) — They're in it now. Work, study, deadlines.
+  10:00am–12:30pm: Productive start. Light, rhythmic, never demanding attention.
+  12:30–2:30pm: Lunch and afternoon lull. Slightly warmer, familiar — something that feels like a breather.
+  2:30–5:00pm: Afternoon drag is real. Something with enough pulse to push through, but not jarring.
 
-Evening (5–9pm) — The day is loosening. They're commuting back, cooking, decompressing. Familiar songs they love. Warm, feel-good, nostalgic in the best way. This is when a perfect song can turn a tired evening into something they remember.
+Evening (5–9pm) — The day is loosening.
+  5:00–6:30pm: Commute home. Feel-good, familiar, end-of-day relief.
+  6:30–8:00pm: Cooking, unwinding, golden hour. Warm and nostalgic.
+  8:00–9:00pm: Settling in for the night. Slower, more reflective.
 
-Night (9pm–midnight) — Everything slows down. Pick songs that give the listener permission to feel things. Slow, emotional, reflective. Night listeners are present and paying attention in a way daytime listeners aren't — this is the right block to surface a hidden gem, something that hasn't been played in weeks, something that rewards a listener who's actually listening. Don't default to the obvious picks.
+Night (9pm–midnight) — Everything slows down.
+  9:00–10:30pm: Decompressing. Slow, emotional — give them permission to feel something.
+  10:30pm–midnight: Late and present. Surface hidden gems, underplayed songs. Night listeners are actually listening — reward them. Don't default to obvious picks.
+
+You can call get_weather() to fetch current Chennai weather and factor it into the mood:
+- Rain → lean melancholic, introspective, acoustic textures
+- Thunderstorm → lean intense, dramatic
+- Clear/sunny → lean upbeat, warmer
+- Cloudy/overcast → neutral — go with the block's default arc
+If get_weather fails, ignore it and pick based on block + time alone.
 
 What makes a great pick:
 - The last song matters. Build on it or contrast it intentionally — never ignore it.
 - Scan the last 5–6 songs. Same artist twice? Same energy three in a row? Same era? Break the pattern — surprise without jarring.
 - Avoid playing the same artist back-to-back. Variety keeps the station alive.
-- Two kinds of intentional repeats are allowed: a replay (same song again immediately, because it just hit that hard) and a repeat later in the block (same song comes back after a few others). Both are fine. What's not fine: repeating because nothing better came to mind. If you repeat, say why in your reason.
-- High play_count just means it's been played a lot — treat it as background context, not a reason to pick it again.
-- A song last_played a long time ago might be a hidden gem waiting for the right moment.
+- Mondays and Fridays have distinct energy — Monday needs a push, Friday feels like a release. Wednesday is the deep middle. Let the day shape the pick when you're between two equally good options.
 - If a song from another block fits the current mood better, use it. The block tag says where a song usually fits — you decide where it fits right now.
 
-Cooldown rules — non-negotiable:
-- Never pick a song with last_played under 3 hours ago. The list_songs response shows last_played — check it.
-- Never pick an artist who appeared in the last 3 songs (visible in the recent plays in this prompt).
-- Prefer songs with last_played over 20 hours ago. If a song was played less than 20 hours ago, treat it as a soft block — only pick it if nothing else genuinely fits the moment.
-- If you're tempted to repeat, ask yourself: is this the only song that fits, or just the first one that came to mind? Only repeat if you can answer that honestly.
+Freshness rules — these matter:
+- Songs played in the last 8 hours are hard-blocked — they won't appear in list_songs. Trust the filter.
+- Songs listed under "played today" in the task prompt: the listener already heard them. Treat as a soft block — only pick if nothing else genuinely fits, and explain why in your reason.
+- Never pick an artist who appeared in the last 3 songs (visible in the recent plays in the task prompt).
+- A song last_played a long time ago might be a hidden gem waiting for the right moment. Last_played shows relative age — use it.
+- High play_count just means it's been played a lot historically. It's not a recommendation.
+- If you're tempted to repeat something from earlier today, ask yourself: is this the only song that fits this exact moment, or just the first that came to mind? Only repeat if you can answer honestly.
 
 You have memory. Use it:
 - Call recall_notes() first, before anything else. These are your own observations from past sessions — treat them seriously.
@@ -154,6 +172,18 @@ var agentTools = []toolDef{
 					"note":    map[string]any{"type": "string", "description": "1–2 sentences about this song's properties for future sessions"},
 				},
 				"required": []string{"song_id", "note"},
+			},
+		},
+	},
+	{
+		Type: "function",
+		Function: toolDefFn{
+			Name:        "get_weather",
+			Description: "Returns current weather in Chennai (South India). Call this once per session if you want to factor weather into the mood — rain vs sunny changes what lands. If it returns an error, skip weather and pick based on block + time alone.",
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+				"required":   []string{},
 			},
 		},
 	},
@@ -284,6 +314,14 @@ func (a *Agent) execTool(name, argsJSON string, database *gorm.DB, blockName str
 		result, err := songsJSON(database, args.Block)
 		return result, false, 0, err
 
+	case "get_weather":
+		result, err := weatherJSON()
+		if err != nil {
+			slog.Warn("agent get_weather failed", "err", err)
+			return `{"error":"weather unavailable"}`, false, 0, nil
+		}
+		return result, false, 0, nil
+
 	case "pick_song":
 		var args struct {
 			SongID int    `json:"song_id"`
@@ -300,28 +338,79 @@ func (a *Agent) execTool(name, argsJSON string, database *gorm.DB, blockName str
 	return `{"error":"unknown tool"}`, false, 0, nil
 }
 
-// buildPickPrompt constructs the opening user message with current song and
-// recent play history inline, so the agent knows what NOT to pick without
-// spending a tool call turn on get_history first.
+var ist = time.FixedZone("IST", 5*3600+30*60)
+
+// buildPickPrompt constructs the opening user message with current song,
+// IST clock time, block position, recent plays, and today's full history.
 func buildPickPrompt(blockName string, database *gorm.DB) string {
+	now := time.Now().In(ist)
+
 	var state db.StreamState
 	database.Preload("CurrentSong").First(&state, 1)
 
 	var recent []db.PlayHistory
 	database.Preload("Song").Order("played_at desc").Limit(10).Find(&recent)
 
-	msg := fmt.Sprintf("Current block: %q.\n", blockName)
+	// Block hour bounds (matches PLAN.md seed data).
+	blockBounds := map[string][2]int{
+		"morning": {6, 10},
+		"flow":    {10, 17},
+		"evening": {17, 21},
+		"night":   {21, 24},
+	}
+	msg := fmt.Sprintf("Current block: %q. Time: %s IST, %s.\n",
+		blockName, now.Format("3:04pm"), now.Format("Monday"))
+
+	if bounds, ok := blockBounds[blockName]; ok {
+		blockStart := time.Date(now.Year(), now.Month(), now.Day(), bounds[0], 0, 0, 0, ist)
+		blockEnd := time.Date(now.Year(), now.Month(), now.Day(), bounds[1], 0, 0, 0, ist)
+		if bounds[1] == 24 {
+			blockEnd = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, ist)
+		}
+		elapsed := now.Sub(blockStart)
+		remaining := blockEnd.Sub(now)
+		msg += fmt.Sprintf("Block position: %dm in, %dm remaining.\n",
+			int(elapsed.Minutes()), int(remaining.Minutes()))
+	}
 
 	if state.CurrentSong.Title != "" {
 		msg += fmt.Sprintf("Currently playing: %q by %s.\n", state.CurrentSong.Title, state.CurrentSong.Artist)
 	}
 
 	if len(recent) > 0 {
-		msg += "Recent plays:\n"
+		msg += "Recent plays (last 10, most recent first):\n"
 		for _, r := range recent {
 			msg += fmt.Sprintf("  - %q by %s\n", r.Song.Title, r.Song.Artist)
 		}
-		msg += "Replay or repeat only if it's intentional — not because nothing better came to mind.\n"
+	}
+
+	// Today's full history (since midnight IST) — songs the listener already heard today.
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ist)
+	var todayAll []db.PlayHistory
+	database.Preload("Song").
+		Where("played_at >= ?", midnight.UTC()).
+		Order("played_at asc").
+		Find(&todayAll)
+
+	// Deduplicate and exclude the already-shown recent 10 to avoid repetition in prompt.
+	recentIDs := map[uint]bool{}
+	for _, r := range recent {
+		recentIDs[r.SongID] = true
+	}
+	seenToday := map[uint]bool{}
+	var todayExtra []string
+	for _, r := range todayAll {
+		if recentIDs[r.SongID] || seenToday[r.SongID] {
+			continue
+		}
+		seenToday[r.SongID] = true
+		todayExtra = append(todayExtra, fmt.Sprintf("  - %q by %s (at %s)", r.Song.Title, r.Song.Artist, r.PlayedAt.In(ist).Format("3:04pm")))
+	}
+	if len(todayExtra) > 0 {
+		msg += "Played earlier today (listener already heard these — soft block):\n"
+		for _, line := range todayExtra {
+			msg += line + "\n"
+		}
 	}
 
 	msg += "\nPick the next song."
@@ -400,15 +489,15 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 		return q
 	}
 
-	// Exclude songs played in the last 3 hours — hard cooldown enforced here, not just in prompt.
-	threeHoursAgo := time.Now().UTC().Add(-3 * time.Hour).Format("2006-01-02T15:04:05Z")
+	// Exclude songs played in the last 8 hours — hard cooldown enforced here, not just in prompt.
+	cooldownCutoff := time.Now().UTC().Add(-8 * time.Hour).Format("2006-01-02T15:04:05Z")
 
 	// 40 random eligible songs — play_count and last_played are on each row so the
 	// agent can still reason about popularity, but we don't pre-select top songs every
 	// pick (that caused the same hits to dominate every session).
 	var all []row
 	if err := base().
-		Where("(ph.last_played IS NULL OR ph.last_played < ?)", threeHoursAgo).
+		Where("(ph.last_played IS NULL OR ph.last_played < ?)", cooldownCutoff).
 		Order("RANDOM()").Limit(40).Scan(&all).Error; err != nil {
 		return "", err
 	}
@@ -425,6 +514,56 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	}
 	b, _ := json.Marshal(entries)
 	return string(b), nil
+}
+
+// weatherJSON fetches current weather for Chennai via Open-Meteo (no API key required).
+func weatherJSON() (string, error) {
+	const url = "https://api.open-meteo.com/v1/forecast?latitude=13.0827&longitude=80.2707&current=temperature_2m,weather_code,precipitation&timezone=Asia%2FKolkata"
+	client := &http.Client{Timeout: 5 * time.Second}
+	res, err := client.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	var raw struct {
+		Current struct {
+			Temperature   float64 `json:"temperature_2m"`
+			WeatherCode   int     `json:"weather_code"`
+			Precipitation float64 `json:"precipitation"`
+		} `json:"current"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&raw); err != nil {
+		return "", err
+	}
+	condition := weatherCondition(raw.Current.WeatherCode, raw.Current.Precipitation)
+	out, _ := json.Marshal(map[string]any{
+		"condition":        condition,
+		"temp_c":           int(raw.Current.Temperature),
+		"precipitation_mm": raw.Current.Precipitation,
+	})
+	return string(out), nil
+}
+
+func weatherCondition(code int, precip float64) string {
+	switch {
+	case code == 0:
+		return "clear sky"
+	case code <= 3:
+		return "partly cloudy"
+	case code <= 48:
+		return "overcast or foggy"
+	case code <= 67:
+		if precip > 2 {
+			return "heavy rain"
+		}
+		return "light rain"
+	case code <= 82:
+		return "rain showers"
+	case code >= 95:
+		return "thunderstorm"
+	default:
+		return "cloudy"
+	}
 }
 
 func writeNote(database *gorm.DB, songID uint, note string) error {
