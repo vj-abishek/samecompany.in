@@ -22,7 +22,7 @@
     --plyr-color-main: #e00;
     --plyr-font-family: var(--font-mono);
     --plyr-video-controls-background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.85));
-    --plyr-video-background: #000;
+    --plyr-video-background: transparent;
     --plyr-menu-background: rgba(12,12,12,0.98);
     --plyr-menu-color: rgba(255,255,255,0.8);
     --plyr-menu-border-color: rgba(255,255,255,0.08);
@@ -35,7 +35,7 @@
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 100%; height: 100dvh; background: #000; overflow: hidden; color: #fff; }
 
-  .plyr, .plyr--video { width: 100vw !important; height: 100dvh !important; background: #000 !important; }
+  .plyr, .plyr--video { width: 100vw !important; height: 100dvh !important; background: transparent !important; }
   .plyr video { object-fit: contain; }
   .plyr__menu__container { background: rgba(12,12,12,0.98) !important; color: rgba(255,255,255,0.8) !important; }
   .plyr__tooltip { background: rgba(12,12,12,0.95) !important; color: rgba(255,255,255,0.8) !important; }
@@ -172,6 +172,48 @@
     border: 1px solid rgba(255,255,255,0.15);
   }
 
+  /* ── Artwork backdrop ── */
+  #bg-layer {
+    position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #000;
+  }
+  #bg-art {
+    position: absolute; inset: -80px;
+    width: calc(100% + 160px); height: calc(100% + 160px);
+    object-fit: cover;
+    filter: blur(70px) saturate(1.5) brightness(0.55);
+    opacity: 0;
+    transition: opacity 0.9s ease;
+    will-change: opacity;
+  }
+  #bg-vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 60%, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.65) 100%);
+  }
+  #bg-color-glow {
+    position: absolute; inset: 0;
+    opacity: 0;
+    transition: background 1.2s ease, opacity 1.2s ease;
+  }
+
+  /* ── Centered artwork card ── */
+  #art-stage {
+    position: fixed; inset: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+    padding: 64px 2rem 88px;
+    pointer-events: none;
+  }
+  #art-card {
+    display: block;
+    width: min(500px, 80vw, 62vh);
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 10px;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.65), 0 6px 20px rgba(0,0,0,0.5);
+    opacity: 0;
+    transition: opacity 0.7s ease;
+    will-change: opacity;
+  }
+
   #buffer-loader {
     display: none;
     position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
@@ -186,6 +228,16 @@
 </style>
 </head>
 <body>
+
+<div id="bg-layer">
+  <img id="bg-art" alt="">
+  <div id="bg-vignette"></div>
+  <div id="bg-color-glow"></div>
+</div>
+
+<div id="art-stage">
+  <img id="art-card" alt="Now playing">
+</div>
 
 <div id="nav">
   <div id="nav-left">
@@ -237,6 +289,7 @@
 <script src="/config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.min.js"></script>
+<script src="https://unpkg.com/fast-average-color@9.4.0/dist/index.browser.min.js"></script>
 <script>
 const SRC = window.SC_R2_BASE + '/playlist.m3u8';
 const video        = document.getElementById('player');
@@ -377,11 +430,58 @@ function updateListenerCount(count) {
 }
 listenerCountEl.addEventListener('animationend', () => { listenerCountEl.classList.remove('bump'); });
 
+const bgArt     = document.getElementById('bg-art');
+const bgGlow    = document.getElementById('bg-color-glow');
+const artCard   = document.getElementById('art-card');
+const fac       = window.FastAverageColor ? new window.FastAverageColor() : null;
+
+let lastVideoId = '';
+
+function whenReady(img) {
+  if (typeof img.decode === 'function') return img.decode().catch(() => {});
+  return new Promise(res => { img.complete ? res() : (img.onload = img.onerror = res); });
+}
+
+async function updateArtwork(videoId) {
+  if (!videoId || videoId === lastVideoId) return;
+  lastVideoId = videoId;
+
+  const thumbLo = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const thumbHi = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+
+  // Fade both out, then swap src while invisible
+  bgArt.style.opacity = '0';
+  artCard.style.opacity = '0';
+  await new Promise(res => setTimeout(res, 350));
+
+  bgArt.src = thumbLo;                // blurred — hq is plenty
+  artCard.onerror = () => { artCard.onerror = null; artCard.src = thumbLo; };
+  artCard.src = thumbHi;              // try high-res, fall back on 404
+
+  // Fade each in independently once decoded — card stays black until ready
+  whenReady(bgArt).then(() => { bgArt.style.opacity = '1'; });
+  whenReady(artCard).then(() => {
+    artCard.style.opacity = '1';
+
+    // Best-effort color extraction — fails silently on CORS block
+    if (fac) {
+      fac.getColorAsync(artCard, { algorithm: 'dominant', silent: true })
+        .then(color => {
+          const [r, g, b] = color.value;
+          bgGlow.style.background = `radial-gradient(ellipse at 50% 50%, rgba(${r},${g},${b},0.35) 0%, transparent 70%)`;
+          bgGlow.style.opacity = '1';
+        })
+        .catch(() => {});
+    }
+  });
+}
+
 let lastTitle = '';
 async function applyNowPlaying(d) {
   if (!d.title || d.title === lastTitle) return;
 
   npEl.classList.add('fade');
+  updateArtwork(d.video_id);
   await new Promise(res => setTimeout(res, 400));
 
   npTitle.textContent = d.title;
