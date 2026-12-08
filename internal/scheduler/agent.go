@@ -580,7 +580,10 @@ func weatherCondition(code int, precip float64) string {
 }
 
 func writeNote(database *gorm.DB, songID uint, note string) error {
-	return database.Create(&db.SongNote{SongID: songID, Note: note}).Error
+	if err := database.Create(&db.SongNote{SongID: songID, Note: note}).Error; err != nil {
+		slog.Warn("remember_song write failed — table may not exist yet", "err", err)
+	}
+	return nil
 }
 
 func recallNotesJSON(database *gorm.DB, songID uint) (string, error) {
@@ -596,7 +599,9 @@ func recallNotesJSON(database *gorm.DB, songID uint) (string, error) {
 	}
 	var rows []db.SongNote
 	if err := q.Find(&rows).Error; err != nil {
-		return "", err
+		// Table may not exist yet (migration pending) — return empty rather than killing the agent.
+		slog.Warn("recall_notes query failed — returning empty", "err", err)
+		return "[]", nil
 	}
 
 	entries := make([]noteEntry, 0, len(rows))
