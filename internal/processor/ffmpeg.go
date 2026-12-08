@@ -2,7 +2,7 @@ package processor
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -13,165 +13,235 @@ import (
 )
 
 type FFmpeg struct {
-	hlsDir string
+	hlsDir  string
+	fifoPth string
 }
 
 func New(hlsDir string) *FFmpeg {
-	return &FFmpeg{hlsDir: hlsDir}
+	return &FFmpeg{
+		hlsDir:  hlsDir,
+		fifoPth: "/tmp/samecompany-stream.pipe",
+	}
 }
 
-// Run loops forever playing songs. nextURL supplies each song's URL.
-// preWarmCh delivers the next song's local path ~15s early so FFmpeg B
-// starts before FFmpeg A exits, eliminating the gap between songs.
-// onNewProcess is called with the first segment name of each pre-warmed
-// process so the uploader can inject #EXT-X-DISCONTINUITY before it.
-// skipCh signals Run to kill the current song immediately.
-func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string, error), skipCh <-chan struct{}, preWarmCh <-chan string, onNewProcess func(string)) {
+// Run manages a single persistent main FFmpeg that reads raw PCM from a named
+// FIFO pipe and outputs HLS. A feeder loop writes each song's decoded PCM
+// bytes into the pipe sequentially — no two FFmpeg processes ever write to
+// playlist.m3u8 simultaneously, eliminating the playlist race that caused
+// the last few seconds of each song to be cut. Transitions are gapless: the
+// main FFmpeg sees one unbroken audio stream and never knows a song changed.
+func (f *FFmpeg) Run(ctx context.Context, nextURL func(context.Context) (string, error), skipCh <-chan struct{}) {
 	if err := os.MkdirAll(f.hlsDir, 0755); err != nil {
 		slog.Error("failed to create hls dir", "err", err)
 		return
 	}
 
-	type preWarmed struct {
-		cmd *exec.Cmd
-		url string
+	os.Remove(f.fifoPth)
+	if err := syscall.Mkfifo(f.fifoPth, 0600); err != nil {
+		slog.Error("mkfifo failed", "path", f.fifoPth, "err", err)
+		return
 	}
-	var next *preWarmed
+	defer os.Remove(f.fifoPth)
 
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 
-		var url string
-		var cmd *exec.Cmd
-
-		if next != nil {
-			// B was started early while A was still playing — step into it.
-			url = next.url
-			cmd = next.cmd
-			next = nil
-		} else {
-			u, err := nextURL(ctx)
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				slog.Error("nextURL failed", "err", err)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(2 * time.Second):
-				}
-				continue
-			}
-			url = u
-			startNum := time.Now().Unix()/2 + 1
-			slog.Info("starting ffmpeg", "start_number", startNum)
-			cmd = f.buildCmd(ctx, url, strconv.FormatInt(startNum, 10))
-			if err := cmd.Start(); err != nil {
-				slog.Error("ffmpeg start failed", "err", err)
-				cleanLocalFile(url)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(2 * time.Second):
-				}
-				continue
-			}
-		}
-
-		waitDone := make(chan error, 1)
-		go func() { waitDone <- cmd.Wait() }()
-
-		var skipped bool
-
-	waitLoop:
-		for {
+		startNum := time.Now().Unix()/2 + 1
+		mainCmd := f.buildMainCmd(ctx, strconv.FormatInt(startNum, 10))
+		if err := mainCmd.Start(); err != nil {
+			slog.Error("main ffmpeg start failed", "err", err)
 			select {
-			case <-skipCh:
-				skipped = true
-				if cmd.Process != nil {
-					slog.Info("skip signal — sending SIGTERM to ffmpeg")
-					cmd.Process.Signal(syscall.SIGTERM)
-				}
-				// Kill pre-warmed B too — it hasn't been announced to listeners yet.
-				if next != nil {
-					next.cmd.Process.Signal(syscall.SIGTERM)
-					next.cmd.Wait()
-					cleanLocalFile(next.url)
-					next = nil
-				}
-				<-waitDone
-				break waitLoop
-
-			case preURL := <-preWarmCh:
-				bStartNum := time.Now().Unix()/2 + 1
-				bSeg := fmt.Sprintf("seg%d.ts", bStartNum)
-				slog.Info("pre-warming next ffmpeg", "start_number", bStartNum)
-				bCmd := f.buildCmd(ctx, preURL, strconv.FormatInt(bStartNum, 10))
-				if err := bCmd.Start(); err != nil {
-					slog.Error("pre-warm ffmpeg start failed", "err", err)
-					cleanLocalFile(preURL)
-					// A keeps playing; B will start normally after A exits.
-					continue
-				}
-				if onNewProcess != nil {
-					onNewProcess(bSeg)
-				}
-				next = &preWarmed{cmd: bCmd, url: preURL}
-				// Keep waiting for A to finish naturally.
-
-			case err := <-waitDone:
-				if err != nil && !skipped {
-					slog.Error("ffmpeg exited with error", "err", err)
-				} else {
-					slog.Info("ffmpeg finished song")
-				}
-				break waitLoop
-
 			case <-ctx.Done():
-				if next != nil {
-					next.cmd.Process.Signal(syscall.SIGTERM)
-					next.cmd.Wait()
-					cleanLocalFile(next.url)
-				}
 				return
+			case <-time.After(2 * time.Second):
 			}
+			continue
 		}
 
-		cleanLocalFile(url)
+		mainDone := make(chan error, 1)
+		go func() { mainDone <- mainCmd.Wait() }()
+
+		// Opening the write end of a FIFO blocks until the read end is opened.
+		// Main FFmpeg opens the read end in its own process concurrently, so both
+		// sides unblock together. We do this in a goroutine so a context
+		// cancellation can interrupt the open without blocking forever.
+		type openResult struct {
+			f   *os.File
+			err error
+		}
+		openCh := make(chan openResult, 1)
+		go func() {
+			fi, err := os.OpenFile(f.fifoPth, os.O_WRONLY, os.ModeNamedPipe)
+			openCh <- openResult{fi, err}
+		}()
+
+		var fifo *os.File
+		select {
+		case <-ctx.Done():
+			mainCmd.Process.Signal(syscall.SIGTERM)
+			mainCmd.Wait()
+			return
+		case err := <-mainDone:
+			slog.Error("main ffmpeg exited before fifo write end opened", "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			continue
+		case res := <-openCh:
+			if res.err != nil {
+				slog.Error("open fifo write end failed", "err", res.err)
+				mainCmd.Process.Signal(syscall.SIGTERM)
+				mainCmd.Wait()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+				continue
+			}
+			fifo = res.f
+		}
+
+		slog.Info("main ffmpeg ready, starting song feeder")
+		f.runFeeder(ctx, nextURL, skipCh, fifo, mainDone)
+
+		fifo.Close()
 		if ctx.Err() != nil {
+			mainCmd.Process.Signal(syscall.SIGTERM)
+			mainCmd.Wait()
 			return
 		}
-		if skipped {
-			slog.Info("ffmpeg song skipped gracefully")
-			// Error delay only on unexpected exits.
-			continue
+		slog.Warn("main ffmpeg exited unexpectedly — restarting in 2s")
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
 		}
 	}
 }
 
-func (f *FFmpeg) buildCmd(ctx context.Context, url, startNum string) *exec.Cmd {
+// runFeeder feeds decoded PCM from each song into the FIFO sequentially.
+// It exits only when ctx is cancelled or the main FFmpeg process dies.
+func (f *FFmpeg) runFeeder(ctx context.Context, nextURL func(context.Context) (string, error), skipCh <-chan struct{}, fifo *os.File, mainDone <-chan error) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		// Bail early if main FFmpeg already exited.
+		select {
+		case <-mainDone:
+			return
+		default:
+		}
+
+		url, err := nextURL(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Error("nextURL failed", "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			continue
+		}
+
+		decoder := f.buildDecoderCmd(ctx, url)
+		stdout, err := decoder.StdoutPipe()
+		if err != nil {
+			slog.Error("decoder stdout pipe failed", "err", err)
+			cleanLocalFile(url)
+			continue
+		}
+
+		if err := decoder.Start(); err != nil {
+			slog.Error("decoder start failed", "err", err)
+			cleanLocalFile(url)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			continue
+		}
+
+		// Copy decoded PCM bytes into the FIFO. Runs in a goroutine so we
+		// can simultaneously watch for skip/cancel/main-exit signals.
+		copyDone := make(chan error, 1)
+		go func() {
+			_, copyErr := io.Copy(fifo, stdout)
+			copyDone <- copyErr
+		}()
+
+		songDone := false
+		for !songDone {
+			select {
+			case <-ctx.Done():
+				decoder.Process.Signal(syscall.SIGTERM)
+				<-copyDone
+				decoder.Wait()
+				cleanLocalFile(url)
+				return
+
+			case <-mainDone:
+				// Main FFmpeg died — stop the decoder and let the outer loop restart.
+				decoder.Process.Signal(syscall.SIGTERM)
+				<-copyDone
+				decoder.Wait()
+				cleanLocalFile(url)
+				return
+
+			case <-skipCh:
+				slog.Info("skip signal — stopping decoder")
+				decoder.Process.Signal(syscall.SIGTERM)
+				<-copyDone
+				decoder.Wait()
+				cleanLocalFile(url)
+				songDone = true
+
+			case copyErr := <-copyDone:
+				if copyErr != nil {
+					// Write to FIFO failed — main FFmpeg has gone away.
+					slog.Warn("fifo write error — main ffmpeg may have exited", "err", copyErr)
+					decoder.Wait()
+					cleanLocalFile(url)
+					return
+				}
+				decoder.Wait()
+				cleanLocalFile(url)
+				slog.Info("decoder finished song")
+				songDone = true
+			}
+		}
+	}
+}
+
+// buildMainCmd builds the single persistent HLS encoder. It reads raw PCM
+// s16le at 48 kHz stereo from the FIFO and outputs 256 kbps AAC into HLS
+// segments. The -re flag paces reading to real-time so segment timestamps
+// match wall clock; this also provides natural backpressure to the feeder.
+func (f *FFmpeg) buildMainCmd(ctx context.Context, startNum string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx,
 		"ffmpeg",
 		"-loglevel", "info",
-		// Normalize MP4 edit-list timestamps so PTS always starts at 0.
-		// Without this, copied AAC timestamps can jump mid-playlist and
-		// cause players to mute briefly at segment boundaries.
-		// Note: discardcorrupt is intentionally omitted — it drops valid
-		// reference frames on copy pipelines, causing blurry/pixelated video.
-		"-fflags", "+genpts",
-		"-avoid_negative_ts", "make_zero",
 		"-re",
-		"-protocol_whitelist", "file,http,https,tcp,tls,crypto",
-		"-i", url,
-		"-c:v", "copy",
-		"-c:a", "copy",
+		"-f", "s16le",
+		"-ar", "48000",
+		"-ac", "2",
+		"-i", f.fifoPth,
+		"-c:a", "aac",
+		"-b:a", "256k",
 		"-f", "hls",
 		"-hls_time", "6",
 		"-hls_list_size", "10",
-		"-hls_flags", "append_list+delete_segments+independent_segments+omit_endlist+temp_file",
+		"-hls_flags", "delete_segments+independent_segments+omit_endlist+temp_file",
 		"-start_number", startNum,
 		"-hls_segment_filename", f.hlsDir+"/seg%d.ts",
 		f.hlsDir+"/playlist.m3u8",
@@ -182,7 +252,30 @@ func (f *FFmpeg) buildCmd(ctx context.Context, url, startNum string) *exec.Cmd {
 	return cmd
 }
 
-// cleanLocalFile removes a pre-downloaded temp file after FFmpeg is done with it.
+// buildDecoderCmd decodes one song to raw PCM s16le on stdout. The main
+// FFmpeg's -re flag provides backpressure, so no -re is needed here.
+// -fflags +genpts and -avoid_negative_ts normalise edit-list timestamps in
+// the MP4 container before they reach the decoder.
+func (f *FFmpeg) buildDecoderCmd(ctx context.Context, url string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx,
+		"ffmpeg",
+		"-loglevel", "error",
+		"-fflags", "+genpts",
+		"-avoid_negative_ts", "make_zero",
+		"-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+		"-i", url,
+		"-vn",
+		"-f", "s16le",
+		"-ar", "48000",
+		"-ac", "2",
+		"pipe:1",
+	)
+	cmd.Stderr = os.Stderr
+	cmd.Env = ffmpegEnv()
+	return cmd
+}
+
+// cleanLocalFile removes a pre-downloaded temp file after the decoder is done.
 // Ignores non-local URLs silently.
 func cleanLocalFile(path string) {
 	if len(path) > 0 && path[0] == '/' {
@@ -190,10 +283,10 @@ func cleanLocalFile(path string) {
 	}
 }
 
-// ffmpegEnv returns the environment for the ffmpeg subprocess.
-// On macOS, Homebrew's OpenSSL doesn't read the system Keychain, so we point it
-// at the PEM bundle explicitly. On Linux (Alpine/Fly) ca-certificates installs
-// the bundle where OpenSSL already looks, so we leave the env unchanged.
+// ffmpegEnv returns the environment for ffmpeg subprocesses.
+// On macOS, Homebrew's OpenSSL doesn't read the system Keychain, so we point
+// it at the PEM bundle explicitly. On Linux (Alpine/Fly) ca-certificates
+// installs the bundle where OpenSSL already looks.
 func ffmpegEnv() []string {
 	env := os.Environ()
 	if os.Getenv("SSL_CERT_FILE") == "" {

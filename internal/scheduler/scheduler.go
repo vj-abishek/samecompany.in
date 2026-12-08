@@ -32,10 +32,8 @@ type Scheduler struct {
 	videoLookup   map[string]string // r2_key → youtube video_id
 	lastHeartbeat time.Time
 	lastBlockName string
-	skipCh           chan struct{}
-	preWarmCh        chan string
-	preWarmForSongID uint
-	agent            *Agent
+	skipCh chan struct{}
+	agent  *Agent
 	hub              *hub.Hub
 	pickInFlight     atomic.Bool
 
@@ -58,8 +56,7 @@ func New(database *gorm.DB, s3c *s3.Client, bucket, fallbackKey, hlsDir, videoLo
 		bucket:   bucket,
 		fallback: fallbackKey,
 		hlsDir:   hlsDir,
-		skipCh:    make(chan struct{}, 1),
-		preWarmCh: make(chan string, 1),
+		skipCh: make(chan struct{}, 1),
 	}
 	s.loadVideoLookup(videoLookupPath)
 	if key := os.Getenv("AI_API_KEY"); key != "" {
@@ -128,14 +125,9 @@ func (s *Scheduler) writeNowPlaying(song db.Song, show, reason string) {
 	}
 }
 
-// SkipCh returns the channel FFmpeg listens on to kill the current song.
+// SkipCh returns the channel the feeder listens on to kill the current decoder.
 func (s *Scheduler) SkipCh() <-chan struct{} {
 	return s.skipCh
-}
-
-// PreWarmCh returns the channel FFmpeg listens on to start the next song early.
-func (s *Scheduler) PreWarmCh() <-chan string {
-	return s.preWarmCh
 }
 
 type songWithWeight struct {
@@ -357,20 +349,6 @@ func (s *Scheduler) tick(ctx context.Context) error {
 	// where a 30s window would leave no room for the agent + pre-download.
 	if state.NextSongID == nil {
 		s.startPickNext(currentBlock, state.CurrentSongID)
-	}
-
-	// Pre-warm: start FFmpeg B ~15s early so it has segments ready when A exits.
-	// Only fires once per song (tracked by preWarmForSongID) and only when the
-	// pre-downloaded file is already on disk.
-	if s.preWarmForSongID != state.CurrentSongID && remaining > 0 && remaining <= 15*time.Second && state.NextSongID != nil {
-		if path := s.peekPreDownload(*state.NextSongID); path != "" {
-			s.preWarmForSongID = state.CurrentSongID
-			select {
-			case s.preWarmCh <- path:
-				slog.Info("pre-warm: starting next ffmpeg early", "song_id", *state.NextSongID, "remaining", remaining.Round(time.Second))
-			default:
-			}
-		}
 	}
 
 	// Update current song in DB when it's done (NextURL also does this, but keeping

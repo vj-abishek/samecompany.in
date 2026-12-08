@@ -174,11 +174,11 @@ func main() {
 		Prefix:  getEnv("R2_HLS_PREFIX", "hls/"),
 	}, s3c)
 
-	// 1. FFmpeg: pre-warmed by scheduler 15s before each song ends
+	// 1. FFmpeg: single persistent encoder fed by a PCM feeder goroutine
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ffmpeg.Run(ctx, sched.NextURL, sched.SkipCh(), sched.PreWarmCh(), up.MarkDiscontinuityBefore)
+		ffmpeg.Run(ctx, sched.NextURL, sched.SkipCh())
 	}()
 
 	// 2. HLS segment watcher (diagnostic)
