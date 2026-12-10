@@ -644,9 +644,11 @@ function spawnReaction(emojiObj) {
 }
 
 let RX_FP = '';
-FingerprintJS.load()
-  .then(fp => fp.get())
-  .then(result => { RX_FP = result.visitorId; });
+if (typeof FingerprintJS !== 'undefined') {
+  FingerprintJS.load()
+    .then(fp => fp.get())
+    .then(result => { RX_FP = result.visitorId; });
+}
 
 let rxCooldown = false;
 tray.addEventListener('click', e => {
