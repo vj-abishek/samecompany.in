@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,6 +32,188 @@ import (
 	"samecompany/internal/scheduler"
 	"samecompany/internal/uploader"
 )
+
+// --- Reactions ---
+
+type reactionEvent struct {
+	SongID, Emoji, Title, Artist string
+}
+
+var rxCh = make(chan reactionEvent, 512)
+
+type rateLimiter struct {
+	mu      sync.Mutex
+	buckets map[string][]time.Time
+}
+
+const (
+	broadcastMax    = 8
+	broadcastWindow = 10 * time.Second
+	dbWriteMax      = 1
+	dbWriteWindow   = 30 * time.Second
+)
+
+var reactionLimiter   = &rateLimiter{buckets: make(map[string][]time.Time)}
+var reactionDbLimiter = &rateLimiter{buckets: make(map[string][]time.Time)}
+
+func (rl *rateLimiter) AllowN(key string, max int, window time.Duration) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+
+	now := time.Now()
+	cutoff := now.Add(-window)
+
+	times := rl.buckets[key]
+	j := 0
+	for _, t := range times {
+		if t.After(cutoff) {
+			times[j] = t
+			j++
+		}
+	}
+	times = times[:j]
+
+	if len(times) >= max {
+		rl.buckets[key] = times
+		return false
+	}
+
+	rl.buckets[key] = append(times, now)
+	return true
+}
+
+func startLimiterCleanup(rl *rateLimiter, window time.Duration) {
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			rl.mu.Lock()
+			cutoff := time.Now().Add(-window)
+			for key, times := range rl.buckets {
+				allOld := true
+				for _, t := range times {
+					if t.After(cutoff) {
+						allOld = false
+						break
+					}
+				}
+				if allOld {
+					delete(rl.buckets, key)
+				}
+			}
+			rl.mu.Unlock()
+		}
+	}()
+}
+
+var validEmojis = map[string]bool{
+	"❤️": true, "🔥": true, "🎵": true, "😭": true, "✨": true,
+}
+
+func handleReact(h *hub.Hub) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, 256)
+
+		var payload struct {
+			Emoji string `json:"emoji"`
+			FP    string `json:"fp"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+
+		if !validEmojis[payload.Emoji] {
+			http.Error(w, "invalid emoji", http.StatusBadRequest)
+			return
+		}
+
+		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
+			ip = realIP
+		}
+		if !reactionLimiter.AllowN(ip, broadcastMax, broadcastWindow) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+
+		data, _ := json.Marshal(map[string]string{"emoji": payload.Emoji})
+		h.Broadcast("reaction", data)
+
+		var np struct {
+			Title   string `json:"title"`
+			Artist  string `json:"artist"`
+			VideoID string `json:"video_id"`
+		}
+		if last := h.Last(); last.Name == "now-playing" {
+			json.Unmarshal(last.Data, &np) //nolint:errcheck
+		}
+
+		dbKey := payload.FP
+		if dbKey == "" {
+			dbKey = ip
+		}
+		if np.VideoID != "" && reactionDbLimiter.AllowN(dbKey, dbWriteMax, dbWriteWindow) {
+			select {
+			case rxCh <- reactionEvent{
+				SongID: np.VideoID,
+				Emoji:  payload.Emoji,
+				Title:  np.Title,
+				Artist: np.Artist,
+			}:
+			default:
+			}
+		}
+
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+const upsertReaction = `
+	INSERT INTO song_reactions (song_id, emoji, count, title, artist, last_at)
+	VALUES (?, ?, 1, ?, ?, unixepoch())
+	ON CONFLICT(song_id, emoji) DO UPDATE
+		SET count=count+1, title=excluded.title,
+		    artist=excluded.artist, last_at=unixepoch()`
+
+func runReactionFlusher(sqlDB *sql.DB) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	var buf []reactionEvent
+
+	for {
+		select {
+		case ev := <-rxCh:
+			buf = append(buf, ev)
+			if len(buf) < 64 {
+				continue
+			}
+		case <-ticker.C:
+			if len(buf) == 0 {
+				continue
+			}
+		}
+		tx, err := sqlDB.Begin()
+		if err != nil {
+			buf = buf[:0]
+			continue
+		}
+		for _, ev := range buf {
+			tx.Exec(upsertReaction, ev.SongID, ev.Emoji, ev.Title, ev.Artist) //nolint:errcheck
+		}
+		if err = tx.Commit(); err != nil {
+			tx.Rollback() //nolint:errcheck
+		}
+		buf = buf[:0]
+	}
+}
+
+// --- End reactions ---
 
 // manifestEntry mirrors the JSON written by ingest.sh
 type manifestEntry struct {
@@ -75,6 +259,26 @@ func main() {
 	}
 	slog.Info("database ready", "path", dbPath)
 
+	sqlDB, err := database.DB()
+	if err != nil {
+		log.Fatalf("unwrap db: %v", err)
+	}
+	sqlDB.Exec("PRAGMA journal_mode=WAL")
+	sqlDB.Exec("PRAGMA synchronous=NORMAL")
+	sqlDB.Exec(`CREATE TABLE IF NOT EXISTS song_reactions (
+		song_id  TEXT NOT NULL,
+		emoji    TEXT NOT NULL,
+		count    INTEGER NOT NULL DEFAULT 0,
+		title    TEXT,
+		artist   TEXT,
+		last_at  INTEGER,
+		PRIMARY KEY (song_id, emoji)
+	)`)
+
+	startLimiterCleanup(reactionLimiter, broadcastWindow)
+	startLimiterCleanup(reactionDbLimiter, dbWriteWindow)
+	go runReactionFlusher(sqlDB)
+
 	hlsDir := getEnv("HLS_DIR", "/tmp/hls")
 	bucket := mustEnv("R2_BUCKET_NAME")
 	hlsBucket := mustEnv("R2_HLS_BUCKET_NAME")
@@ -111,6 +315,7 @@ func main() {
 	// 0. SSE HTTP server
 	sseAddr := getEnv("SSE_ADDR", ":8081")
 	mux := http.NewServeMux()
+	mux.HandleFunc("/react", handleReact(h))
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)
 		if !ok {

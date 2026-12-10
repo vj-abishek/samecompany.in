@@ -22,6 +22,12 @@
 		}
 	}
 
+	handle /react {
+		reverse_proxy localhost:8081 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
 	handle {
 		root * /app/static
 		file_server
