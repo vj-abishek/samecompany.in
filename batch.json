@@ -631,17 +631,6 @@
   },
   {
     "source": "youtube",
-    "id": "v-zTyTdnvqM",
-    "title": "Ivy",
-    "artist": "Frank Ocean",
-    "language": "english",
-    "blocks": [
-      "flow"
-    ],
-    "weight": 7
-  },
-  {
-    "source": "youtube",
     "id": "CDXj-ovszxY",
     "title": "The Less I Know The Better",
     "artist": "Tame Impala",
@@ -1769,7 +1758,6 @@
     "artist": "The Chainsmokers",
     "language": "english",
     "blocks": [
-      "flow",
       "evening"
     ],
     "weight": 7
@@ -1781,7 +1769,6 @@
     "artist": "The Chainsmokers & Coldplay",
     "language": "english",
     "blocks": [
-      "flow",
       "evening"
     ],
     "weight": 8
@@ -1827,7 +1814,7 @@
     "id": "Y4HWvsGs0rY",
     "title": "Luv(sic)",
     "artist": "Nujabes ft. Shing02",
-    "language": "instrumental",
+    "language": "english",
     "blocks": [
       "flow",
       "night"
@@ -1845,17 +1832,6 @@
       "night"
     ],
     "weight": 9
-  },
-  {
-    "source": "youtube",
-    "id": "vVWNeTge6bw",
-    "title": "Ennodu Nee Irundhaal (Trending Version)",
-    "artist": "A.R. Rahman ft. Sid Sriram",
-    "language": "tamil",
-    "blocks": [
-      "night"
-    ],
-    "weight": 8
   },
   {
     "source": "youtube",
@@ -1880,54 +1856,6 @@
       "night"
     ],
     "weight": 9
-  },
-  {
-    "source": "youtube",
-    "id": "Man4Xw8Xypo",
-    "title": "Blackbird",
-    "artist": "The Beatles",
-    "language": "english",
-    "blocks": [
-      "morning",
-      "flow"
-    ],
-    "weight": 8
-  },
-  {
-    "source": "youtube",
-    "id": "CGj85pVzRJs",
-    "title": "Let It Be",
-    "artist": "The Beatles",
-    "language": "english",
-    "blocks": [
-      "flow",
-      "evening"
-    ],
-    "weight": 8
-  },
-  {
-    "source": "youtube",
-    "id": "bx1Bh8ZvH84",
-    "title": "Wonderwall",
-    "artist": "Oasis",
-    "language": "english",
-    "blocks": [
-      "flow",
-      "evening"
-    ],
-    "weight": 8
-  },
-  {
-    "source": "youtube",
-    "id": "cmpRLQZkTb8",
-    "title": "Don't Look Back In Anger",
-    "artist": "Oasis",
-    "language": "english",
-    "blocks": [
-      "flow",
-      "evening"
-    ],
-    "weight": 8
   },
   {
     "source": "youtube",
