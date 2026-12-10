@@ -106,6 +106,18 @@ func startLimiterCleanup(rl *rateLimiter, window time.Duration) {
 	}()
 }
 
+func isHexFP(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 var validEmojis = map[string]bool{
 	"❤️": true, "🔥": true, "🎵": true, "😭": true, "✨": true,
 }
@@ -155,7 +167,7 @@ func handleReact(h *hub.Hub) http.HandlerFunc {
 		}
 
 		dbKey := payload.FP
-		if dbKey == "" {
+		if !isHexFP(dbKey) {
 			dbKey = ip
 		}
 		if np.VideoID != "" && reactionDbLimiter.AllowN(dbKey, dbWriteMax, dbWriteWindow) {
