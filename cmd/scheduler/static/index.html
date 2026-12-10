@@ -241,33 +241,28 @@
     bottom: calc(68px + 0.75rem);
     left: 50%;
     transform: translateX(-50%);
-    display: flex; align-items: center; gap: 4px;
+    display: flex; align-items: center; gap: 2px;
     z-index: 15;
-    background: rgba(20,20,20,0.82);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    background: rgba(0,0,0,0.88);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     border-radius: 999px;
-    padding: 8px 14px;
-    border: 1px solid rgba(255,255,255,0.08);
+    padding: 6px 12px;
+    border: 1px solid rgba(255,255,255,0.09);
   }
   .rx-btn {
     background: none; border: none; cursor: pointer;
-    padding: 5px;
-    opacity: 0.3;
+    padding: 4px 6px;
+    opacity: 0.4;
+    font-size: 1.4rem; line-height: 1;
     transition: opacity 0.15s, transform 0.1s;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     touch-action: manipulation;
     user-select: none; -webkit-user-select: none;
-    display: flex; align-items: center; justify-content: center;
   }
-  .rx-btn img {
-    width: 1.75rem; height: 1.75rem; display: block;
-    pointer-events: none;
-    -webkit-user-drag: none;
-  }
-  .rx-btn:hover  { opacity: 0.75; }
+  .rx-btn:hover  { opacity: 0.8; }
   .rx-btn:active { transform: scale(0.82); }
-  .rx-btn.fired  { opacity: 0.08; transition: opacity 0s; }
+  .rx-btn.fired  { opacity: 0.1; transition: opacity 0s; }
 
   .rx-wrap {
     position: absolute;
@@ -280,10 +275,9 @@
   }
   .rx-em {
     display: block;
-    width: 2.2rem; height: 2.2rem;
+    font-size: 2rem; line-height: 1;
     animation: rx-pop 0.3s cubic-bezier(0.68, -0.4, 0.27, 1.5) forwards;
   }
-  .rx-em img { width: 100%; height: 100%; object-fit: contain; }
 
   @keyframes rx-y {
     0%   { transform: translateY(0);     opacity: 0; }
@@ -588,13 +582,12 @@ async function applyNowPlaying(d) {
   updateMediaSession(d);
 }
 
-const RX_CDN = 'https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@main/assets';
 const EMOJIS = [
-  { key: 'heart',   path: 'Red%20heart/3D/red_heart_3d.png',                     alt: '❤️' },
-  { key: 'fire',    path: 'Fire/3D/fire_3d.png',                                 alt: '🔥' },
-  { key: 'music',   path: 'Musical%20note/3D/musical_note_3d.png',               alt: '🎵' },
-  { key: 'cry',     path: 'Loudly%20crying%20face/3D/loudly_crying_face_3d.png', alt: '😭' },
-  { key: 'sparkle', path: 'Sparkles/3D/sparkles_3d.png',                         alt: '✨' },
+  { key: 'heart',   alt: '❤️' },
+  { key: 'fire',    alt: '🔥' },
+  { key: 'music',   alt: '🎵' },
+  { key: 'cry',     alt: '😭' },
+  { key: 'sparkle', alt: '✨' },
 ];
 
 const tray    = document.getElementById('reactions-tray');
@@ -604,7 +597,7 @@ EMOJIS.forEach(e => {
   const btn = document.createElement('button');
   btn.className = 'rx-btn';
   btn.dataset.key = e.key;
-  btn.innerHTML = `<img src="${RX_CDN}/${e.path}" alt="${e.alt}" draggable="false">`;
+  btn.textContent = e.alt;
   tray.appendChild(btn);
 });
 
@@ -634,7 +627,7 @@ function spawnReaction(emojiObj) {
 
   const em = document.createElement('span');
   em.className = 'rx-em';
-  em.innerHTML = `<img src="${RX_CDN}/${emojiObj.path}" alt="${emojiObj.alt}" draggable="false">`;
+  em.textContent = emojiObj.alt;
 
   drift.appendChild(em);
   wrap.appendChild(drift);
@@ -659,8 +652,6 @@ tray.addEventListener('click', e => {
 
   const emojiObj = EMOJIS.find(em => em.key === btn.dataset.key);
   if (!emojiObj) return;
-
-  spawnReaction(emojiObj);
 
   btn.classList.add('fired');
   setTimeout(() => btn.classList.remove('fired'), 280);
