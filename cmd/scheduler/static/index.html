@@ -253,12 +253,17 @@
     background: none; border: none; cursor: pointer;
     padding: 4px 6px;
     opacity: 0.4;
-    font-size: 1.4rem; line-height: 1;
     transition: opacity 0.15s, transform 0.1s;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     touch-action: manipulation;
     user-select: none; -webkit-user-select: none;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .rx-btn img {
+    width: 1.75rem; height: 1.75rem; display: block;
+    pointer-events: none;
+    -webkit-user-drag: none;
   }
   .rx-btn:hover  { opacity: 0.8; }
   .rx-btn:active { transform: scale(0.82); }
@@ -275,9 +280,10 @@
   }
   .rx-em {
     display: block;
-    font-size: 2rem; line-height: 1;
+    width: 2.2rem; height: 2.2rem;
     animation: rx-pop 0.3s cubic-bezier(0.68, -0.4, 0.27, 1.5) forwards;
   }
+  .rx-em img { width: 100%; height: 100%; object-fit: contain; }
 
   @keyframes rx-y {
     0%   { transform: translateY(0);     opacity: 0; }
@@ -582,12 +588,13 @@ async function applyNowPlaying(d) {
   updateMediaSession(d);
 }
 
+const RX_CDN = 'https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@main/assets';
 const EMOJIS = [
-  { key: 'heart',   alt: '❤️' },
-  { key: 'fire',    alt: '🔥' },
-  { key: 'music',   alt: '🎵' },
-  { key: 'cry',     alt: '😭' },
-  { key: 'sparkle', alt: '✨' },
+  { key: 'heart',   path: 'Red%20heart/3D/red_heart_3d.png',                     alt: '❤️' },
+  { key: 'fire',    path: 'Fire/3D/fire_3d.png',                                 alt: '🔥' },
+  { key: 'music',   path: 'Musical%20note/3D/musical_note_3d.png',               alt: '🎵' },
+  { key: 'cry',     path: 'Loudly%20crying%20face/3D/loudly_crying_face_3d.png', alt: '😭' },
+  { key: 'sparkle', path: 'Sparkles/3D/sparkles_3d.png',                         alt: '✨' },
 ];
 
 const tray    = document.getElementById('reactions-tray');
@@ -597,7 +604,7 @@ EMOJIS.forEach(e => {
   const btn = document.createElement('button');
   btn.className = 'rx-btn';
   btn.dataset.key = e.key;
-  btn.textContent = e.alt;
+  btn.innerHTML = `<img src="${RX_CDN}/${e.path}" alt="${e.alt}" draggable="false">`;
   tray.appendChild(btn);
 });
 
@@ -627,7 +634,7 @@ function spawnReaction(emojiObj) {
 
   const em = document.createElement('span');
   em.className = 'rx-em';
-  em.textContent = emojiObj.alt;
+  em.innerHTML = `<img src="${RX_CDN}/${emojiObj.path}" alt="${emojiObj.alt}" draggable="false">`;
 
   drift.appendChild(em);
   wrap.appendChild(drift);
