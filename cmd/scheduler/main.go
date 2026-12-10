@@ -200,8 +200,7 @@ func runReactionFlusher(sqlDB *sql.DB) {
 		}
 		tx, err := sqlDB.Begin()
 		if err != nil {
-			buf = buf[:0]
-			continue
+			continue // keep buf, retry on next tick
 		}
 		for _, ev := range buf {
 			tx.Exec(upsertReaction, ev.SongID, ev.Emoji, ev.Title, ev.Artist) //nolint:errcheck
@@ -265,7 +264,7 @@ func main() {
 	}
 	sqlDB.Exec("PRAGMA journal_mode=WAL")
 	sqlDB.Exec("PRAGMA synchronous=NORMAL")
-	sqlDB.Exec(`CREATE TABLE IF NOT EXISTS song_reactions (
+	if _, err := sqlDB.Exec(`CREATE TABLE IF NOT EXISTS song_reactions (
 		song_id  TEXT NOT NULL,
 		emoji    TEXT NOT NULL,
 		count    INTEGER NOT NULL DEFAULT 0,
@@ -273,7 +272,9 @@ func main() {
 		artist   TEXT,
 		last_at  INTEGER,
 		PRIMARY KEY (song_id, emoji)
-	)`)
+	)`); err != nil {
+		log.Fatalf("create song_reactions: %v", err)
+	}
 
 	startLimiterCleanup(reactionLimiter, broadcastWindow)
 	startLimiterCleanup(reactionDbLimiter, dbWriteWindow)
