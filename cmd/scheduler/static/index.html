@@ -159,10 +159,11 @@
   }
   #report-modal[hidden] { display: none; }
   #report-modal-box {
-    background: rgba(0,0,0,0.92);
-    border: 1px solid rgba(255,255,255,0.1);
-    padding: 1.75rem 2.25rem;
-    display: flex; flex-direction: column; align-items: center; gap: 1.5rem;
+    background: rgba(0,0,0,0.88);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.09);
+    padding: 1.5rem 2rem;
+    display: flex; flex-direction: column; align-items: center; gap: 1.25rem;
     min-width: 240px;
   }
   #report-modal-msg {
@@ -184,17 +185,21 @@
     transition: color 0.15s;
   }
   .report-reason:last-child { border-bottom: none; }
-  .report-reason:hover { color: rgba(255,255,255,0.9); }
+  .report-reason:hover,
+  .report-reason:focus-visible { color: rgba(255,255,255,0.9); }
+  .report-reason:focus-visible { outline: 1px solid rgba(255,255,255,0.3); outline-offset: 2px; }
   #report-cancel {
     background: none; border: none; cursor: pointer;
     font-family: var(--font-mono); font-size: 0.55rem;
     letter-spacing: 0.1em; text-transform: uppercase;
     color: rgba(255,255,255,0.22);
-    padding: 0; margin-top: 0.5rem; align-self: center;
+    padding: 0; margin-top: 0.25rem; align-self: center;
     -webkit-tap-highlight-color: transparent;
     transition: color 0.15s;
   }
   #report-cancel:hover { color: rgba(255,255,255,0.6); }
+  #report-cancel:focus-visible { outline: 1px solid rgba(255,255,255,0.2); outline-offset: 2px; color: rgba(255,255,255,0.6); }
+  #report-btn:focus-visible { outline: 1px solid rgba(255,255,255,0.3); outline-offset: 2px; }
   #np-reason {
     font-family: var(--font-mono); font-size: 0.55rem;
     letter-spacing: 0.04em; text-transform: none;
@@ -423,7 +428,7 @@
 
 <div id="reactions-tray"></div>
 
-<div id="report-modal" hidden>
+<div id="report-modal" hidden role="dialog" aria-modal="true" aria-labelledby="report-modal-msg">
   <div id="report-modal-box">
     <p id="report-modal-msg">Why are you reporting?</p>
     <div id="report-reasons">
@@ -729,9 +734,28 @@ const reportBtn    = document.getElementById('report-btn');
 const reportModal  = document.getElementById('report-modal');
 const reportCancel = document.getElementById('report-cancel');
 
-function hideConfirm() { reportModal.hidden = true; }
+function trapFocus(e) {
+  if (e.key === 'Escape') { hideConfirm(); return; }
+  if (e.key !== 'Tab') return;
+  const focusable = [...reportModal.querySelectorAll('button')];
+  const first = focusable[0], last = focusable[focusable.length - 1];
+  if (e.shiftKey) { if (document.activeElement === first) { e.preventDefault(); last.focus(); } }
+  else            { if (document.activeElement === last)  { e.preventDefault(); first.focus(); } }
+}
 
-reportBtn.addEventListener('click', () => { reportModal.hidden = false; });
+function openModal() {
+  reportModal.hidden = false;
+  reportModal.querySelector('.report-reason').focus();
+  document.addEventListener('keydown', trapFocus);
+}
+
+function hideConfirm() {
+  reportModal.hidden = true;
+  document.removeEventListener('keydown', trapFocus);
+  reportBtn.focus();
+}
+
+reportBtn.addEventListener('click', openModal);
 reportModal.addEventListener('click', e => { if (e.target === reportModal) hideConfirm(); });
 reportCancel.addEventListener('click', hideConfirm);
 
