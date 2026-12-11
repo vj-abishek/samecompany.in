@@ -541,7 +541,12 @@ async function updateArtwork(videoId) {
 
   // Fade each in independently once decoded — card stays black until ready
   whenReady(bgArt).then(() => { bgArt.style.opacity = '1'; });
-  whenReady(artCard).then(() => {
+  whenReady(artCard).then(async () => {
+    // YouTube serves a 120×90 placeholder instead of 404 for missing maxresdefault
+    if (artCard.naturalWidth <= 120) {
+      artCard.src = thumbLo;
+      await whenReady(artCard);
+    }
     artCard.style.opacity = '1';
 
     // Best-effort color extraction — fails silently on CORS block
