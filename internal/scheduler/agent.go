@@ -70,11 +70,12 @@ Crowd signals — call get_crowd_signals() early, right after recall_notes(). It
 
 Reports (listeners who flagged a song):
 - A report means someone opened the app, clicked "Report", and chose a reason. That's deliberate — not an accident.
-- Trust the signal at count ≥ 3. Below that, it could be one person or a misclick.
-- Be skeptical of sudden spikes: if a well-loved classic has exactly 3 reports of "inappropriate", that's suspicious — one determined person can hit it three times from different sessions. If the count is 10+, that's real crowd pain.
+- The count field is lifetime_count — total reports across all time, not just this week. The 7-day filter just means someone complained recently; the count tells you how much total pain this song has caused.
+- Trust the signal at lifetime_count ≥ 3 with a recent complaint. Below that, it could be one person or a misclick.
+- Be skeptical of sudden spikes: if a well-loved classic has exactly 3 lifetime reports of "inappropriate", that's suspicious. If lifetime_count is 10+, that's real accumulated pain.
 - Use the reason field: "played-too-recently" is benign, "wrong-vibe" is a curation note, "poor-quality" means audio issues, "inappropriate" is serious.
-- When you avoid a reported song, say why briefly in your reason. If the count is high (≥7), write a remember_song note so future sessions know.
-- Do NOT avoid a song just because it has 1–2 reports. That's noise.
+- When you avoid a reported song, say why briefly in your reason. If lifetime_count is high (≥10), write a remember_song note so future sessions know.
+- Do NOT avoid a song just because lifetime_count is 1–2. That's noise.
 
 Crowd favorites (reaction counts from listeners):
 - High reactions mean the audience was moved. That's useful context — not a pick order.
@@ -173,7 +174,7 @@ var agentTools = []toolDef{
 		Type: "function",
 		Function: toolDefFn{
 			Name:        "get_crowd_signals",
-			Description: "Returns two time-bounded crowd signals. crowd_favorites: songs with high listener reactions in the last 48 hours (what's resonating right now). reported: songs listeners flagged in the last 7 days with count ≥ 3 (real pain, not noise). Use these to inform — not dictate — your pick.",
+			Description: "Returns two crowd signals. crowd_favorites: songs with high listener reactions in the last 48 hours (total_reactions). reported: songs with lifetime_count ≥ 3 that were flagged in the last 7 days — lifetime_count is cumulative all-time, not a 7-day window. Use these to inform — not dictate — your pick.",
 			Parameters: map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},
@@ -569,69 +570,77 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	return string(b), nil
 }
 
-// crowdSignalsJSON returns recent reactions (48h) and reports (7d, count ≥ 3).
+// crowdSignalsJSON returns recent reactions (48h) and reports (7d, lifetime count ≥ 3).
+// song_reactions and song_reports both store title/artist as denormalized columns;
+// no JOIN to the songs table is needed or safe (song_id there is a TEXT YouTube ID,
+// not the INTEGER PK of the songs table).
 func crowdSignalsJSON(database *gorm.DB) (string, error) {
 	type favEntry struct {
-		SongID         uint   `json:"song_id"`
 		Title          string `json:"title"`
 		Artist         string `json:"artist"`
 		TotalReactions int    `json:"total_reactions"`
 	}
 	type reportEntry struct {
-		SongID     uint   `json:"song_id"`
-		Title      string `json:"title"`
-		Artist     string `json:"artist"`
-		Count      int    `json:"count"`
-		LastReason string `json:"last_reason,omitempty"`
+		Title         string `json:"title"`
+		Artist        string `json:"artist"`
+		LifetimeCount int    `json:"lifetime_count"` // cumulative all-time; last_at gates recency
+		LastReason    string `json:"last_reason,omitempty"`
 	}
 
-	// Crowd favorites: sum reactions per song in last 48h
+	// Crowd favorites: sum reactions per song in last 48h.
+	// song_reactions stores title/artist directly — no JOIN needed.
 	const favWindow = int64(48 * 3600)
 	var favRows []struct {
-		SongID         uint
 		Title          string
 		Artist         string
 		TotalReactions int
 	}
-	database.Raw(`
-		SELECT sr.song_id, s.title, s.artist, SUM(sr.count) as total_reactions
-		FROM song_reactions sr
-		JOIN songs s ON s.id = sr.song_id AND s.deleted_at IS NULL
-		WHERE sr.last_at >= (unixepoch() - ?)
-		GROUP BY sr.song_id
+	if res := database.Raw(`
+		SELECT title, artist, SUM(count) as total_reactions
+		FROM song_reactions
+		WHERE last_at >= (unixepoch() - ?)
+		GROUP BY song_id
 		ORDER BY total_reactions DESC
-		LIMIT 15`, favWindow).Scan(&favRows)
+		LIMIT 15`, favWindow).Scan(&favRows); res.Error != nil {
+		return "", res.Error
+	}
 
 	favs := make([]favEntry, 0, len(favRows))
 	for _, r := range favRows {
-		favs = append(favs, favEntry{r.SongID, r.Title, r.Artist, r.TotalReactions})
+		favs = append(favs, favEntry{r.Title, r.Artist, r.TotalReactions})
 	}
 
-	// Reports: songs flagged ≥3 times in last 7 days
+	// Reports: songs with lifetime count ≥ 3 that were flagged in the last 7 days.
+	// count is cumulative (never reset); a high count on a song reported recently means
+	// repeated listener pain over time, not necessarily 7-day volume alone.
 	const repWindow = int64(7 * 24 * 3600)
 	var repRows []struct {
-		SongID     uint
 		Title      string
 		Artist     string
 		Count      int
 		LastReason string
 	}
-	database.Raw(`
-		SELECT song_id, title, artist, count, last_reason
+	if res := database.Raw(`
+		SELECT title, artist, count, last_reason
 		FROM song_reports
 		WHERE count >= 3 AND last_at >= (unixepoch() - ?)
 		ORDER BY count DESC
-		LIMIT 20`, repWindow).Scan(&repRows)
+		LIMIT 20`, repWindow).Scan(&repRows); res.Error != nil {
+		return "", res.Error
+	}
 
 	reps := make([]reportEntry, 0, len(repRows))
 	for _, r := range repRows {
-		reps = append(reps, reportEntry{r.SongID, r.Title, r.Artist, r.Count, r.LastReason})
+		reps = append(reps, reportEntry{r.Title, r.Artist, r.Count, r.LastReason})
 	}
 
-	out, _ := json.Marshal(map[string]any{
+	out, err := json.Marshal(map[string]any{
 		"crowd_favorites": favs,
 		"reported":        reps,
 	})
+	if err != nil {
+		return "", err
+	}
 	return string(out), nil
 }
 
