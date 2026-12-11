@@ -243,17 +243,11 @@
     transform: translateX(-50%);
     display: flex; align-items: center; gap: 2px;
     z-index: 15;
-    background: rgba(0,0,0,0.88);
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-    border-radius: 6px;
-    padding: 6px 12px;
-    border: 1px solid rgba(255,255,255,0.09);
   }
   .rx-btn {
     background: none; border: none; cursor: pointer;
     padding: 4px 6px;
-    opacity: 0.4;
-    transition: opacity 0.15s, transform 0.1s;
+    transition: transform 0.15s;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     touch-action: manipulation;
@@ -264,10 +258,13 @@
     width: 1.75rem; height: 1.75rem; display: block;
     pointer-events: none;
     -webkit-user-drag: none;
+    filter: grayscale(0.55) brightness(0.65);
+    transition: filter 0.2s;
   }
-  .rx-btn:hover  { opacity: 0.8; }
-  .rx-btn:active { transform: scale(0.82); }
-  .rx-btn.fired  { opacity: 0.1; transition: opacity 0s; }
+  .rx-btn:hover img  { filter: none; }
+  .rx-btn:active     { transform: scale(0.82); }
+  .rx-btn:active img { filter: none; }
+  .rx-btn.fired img  { filter: grayscale(0.7) brightness(0.4); transition: filter 0s; }
 
   .rx-wrap {
     position: absolute;
