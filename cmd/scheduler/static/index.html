@@ -171,19 +171,30 @@
     color: rgba(255,255,255,0.65);
     text-align: center;
   }
-  #report-modal-actions { display: flex; gap: 2rem; }
-  #report-yes, #report-no {
-    background: none; border: none; cursor: pointer;
+  #report-reasons { display: flex; flex-direction: column; width: 100%; }
+  .report-reason {
+    background: none; border: none; border-bottom: 1px solid rgba(255,255,255,0.07);
+    cursor: pointer;
     font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
     color: rgba(255,255,255,0.4);
-    padding: 0;
+    padding: 0.55rem 0; text-align: left;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
     transition: color 0.15s;
   }
-  #report-yes:hover { color: rgba(255,255,255,0.9); }
-  #report-no:hover  { color: rgba(255,255,255,0.9); }
+  .report-reason:last-child { border-bottom: none; }
+  .report-reason:hover { color: rgba(255,255,255,0.9); }
+  #report-cancel {
+    background: none; border: none; cursor: pointer;
+    font-family: var(--font-mono); font-size: 0.55rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    color: rgba(255,255,255,0.22);
+    padding: 0; margin-top: 0.5rem; align-self: center;
+    -webkit-tap-highlight-color: transparent;
+    transition: color 0.15s;
+  }
+  #report-cancel:hover { color: rgba(255,255,255,0.6); }
   #np-reason {
     font-family: var(--font-mono); font-size: 0.55rem;
     letter-spacing: 0.04em; text-transform: none;
@@ -414,11 +425,14 @@
 
 <div id="report-modal" hidden>
   <div id="report-modal-box">
-    <p id="report-modal-msg">Flag this song for the DJ?</p>
-    <div id="report-modal-actions">
-      <button id="report-yes">Yes</button>
-      <button id="report-no">Cancel</button>
+    <p id="report-modal-msg">Why are you reporting?</p>
+    <div id="report-reasons">
+      <button class="report-reason" data-reason="too-repetitive">Played too recently</button>
+      <button class="report-reason" data-reason="wrong-vibe">Wrong vibe</button>
+      <button class="report-reason" data-reason="poor-quality">Poor audio quality</button>
+      <button class="report-reason" data-reason="inappropriate">Inappropriate</button>
     </div>
+    <button id="report-cancel">Cancel</button>
   </div>
 </div>
 
@@ -711,18 +725,20 @@ function spawnReaction(emojiObj) {
 
 let reportedVideoId = '';
 
-const reportBtn   = document.getElementById('report-btn');
-const reportModal = document.getElementById('report-modal');
-const reportYes   = document.getElementById('report-yes');
-const reportNo    = document.getElementById('report-no');
+const reportBtn    = document.getElementById('report-btn');
+const reportModal  = document.getElementById('report-modal');
+const reportCancel = document.getElementById('report-cancel');
 
 function hideConfirm() { reportModal.hidden = true; }
 
 reportBtn.addEventListener('click', () => { reportModal.hidden = false; });
 reportModal.addEventListener('click', e => { if (e.target === reportModal) hideConfirm(); });
-reportNo.addEventListener('click', hideConfirm);
+reportCancel.addEventListener('click', hideConfirm);
 
-reportYes.addEventListener('click', () => {
+document.getElementById('report-reasons').addEventListener('click', e => {
+  const btn = e.target.closest('.report-reason');
+  if (!btn) return;
+
   const videoId = npLink.href.includes('youtube')
     ? new URL(npLink.href).searchParams.get('v')
     : '';
@@ -735,7 +751,7 @@ reportYes.addEventListener('click', () => {
   fetch('/report', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ video_id: videoId, fp: RX_FP }),
+    body: JSON.stringify({ video_id: videoId, fp: RX_FP, reason: btn.dataset.reason }),
   }).catch(() => {});
 });
 

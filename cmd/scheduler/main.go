@@ -229,7 +229,7 @@ func runReactionFlusher(sqlDB *sql.DB) {
 // --- Reports ---
 
 type reportEvent struct {
-	SongID, Title, Artist string
+	SongID, Title, Artist, Reason string
 }
 
 var rpCh = make(chan reportEvent, 128)
@@ -253,6 +253,7 @@ func handleReport(h *hub.Hub) http.HandlerFunc {
 		var payload struct {
 			VideoID string `json:"video_id"`
 			FP      string `json:"fp"`
+			Reason  string `json:"reason"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
@@ -293,6 +294,7 @@ func handleReport(h *hub.Hub) http.HandlerFunc {
 			SongID: payload.VideoID,
 			Title:  np.Title,
 			Artist: np.Artist,
+			Reason: payload.Reason,
 		}:
 		default:
 		}
@@ -302,11 +304,11 @@ func handleReport(h *hub.Hub) http.HandlerFunc {
 }
 
 const upsertReport = `
-	INSERT INTO song_reports (song_id, count, title, artist, last_at)
-	VALUES (?, 1, ?, ?, unixepoch())
+	INSERT INTO song_reports (song_id, count, title, artist, last_reason, last_at)
+	VALUES (?, 1, ?, ?, ?, unixepoch())
 	ON CONFLICT(song_id) DO UPDATE
 		SET count=count+1, title=excluded.title,
-		    artist=excluded.artist, last_at=unixepoch()`
+		    artist=excluded.artist, last_reason=excluded.last_reason, last_at=unixepoch()`
 
 func runReportFlusher(sqlDB *sql.DB) {
 	ticker := time.NewTicker(3 * time.Second)
@@ -330,7 +332,7 @@ func runReportFlusher(sqlDB *sql.DB) {
 			continue
 		}
 		for _, ev := range buf {
-			tx.Exec(upsertReport, ev.SongID, ev.Title, ev.Artist) //nolint:errcheck
+			tx.Exec(upsertReport, ev.SongID, ev.Title, ev.Artist, ev.Reason) //nolint:errcheck
 		}
 		if err = tx.Commit(); err != nil {
 			tx.Rollback() //nolint:errcheck
@@ -403,14 +405,16 @@ func main() {
 		log.Fatalf("create song_reactions: %v", err)
 	}
 	if _, err := sqlDB.Exec(`CREATE TABLE IF NOT EXISTS song_reports (
-		song_id  TEXT PRIMARY KEY,
-		count    INTEGER NOT NULL DEFAULT 0,
-		title    TEXT,
-		artist   TEXT,
-		last_at  INTEGER
+		song_id     TEXT PRIMARY KEY,
+		count       INTEGER NOT NULL DEFAULT 0,
+		title       TEXT,
+		artist      TEXT,
+		last_reason TEXT,
+		last_at     INTEGER
 	)`); err != nil {
 		log.Fatalf("create song_reports: %v", err)
 	}
+	sqlDB.Exec(`ALTER TABLE song_reports ADD COLUMN last_reason TEXT`) // no-op if column exists
 
 	startLimiterCleanup(reactionLimiter, broadcastWindow)
 	startLimiterCleanup(reactionDbLimiter, dbWriteWindow)
