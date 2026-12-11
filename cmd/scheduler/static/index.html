@@ -32,8 +32,11 @@
     --plyr-range-thumb-background: #fff;
   }
 
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body { width: 100%; height: 100dvh; background: #000; overflow: hidden; color: #fff; }
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100dvh; background: #000; overflow: hidden; color: #fff; overscroll-behavior: none; }
+  img { -webkit-touch-callout: none; -webkit-user-drag: none; user-drag: none; pointer-events: none; }
+  a, button { touch-action: manipulation; -webkit-touch-callout: none; }
+  #np-title { user-select: text; -webkit-user-select: text; cursor: text; }
 
   .plyr, .plyr--video { width: 100vw !important; height: 100dvh !important; background: transparent !important; }
   .plyr video { object-fit: contain; }
