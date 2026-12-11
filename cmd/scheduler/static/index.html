@@ -144,7 +144,7 @@
     font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
     color: rgba(255,255,255,0.25);
-    padding: 0;
+    padding: 0.25rem 0;
     transition: color 0.15s;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
@@ -201,9 +201,9 @@
   #report-cancel:focus-visible { outline: 1px solid rgba(255,255,255,0.2); outline-offset: 2px; color: rgba(255,255,255,0.6); }
   #report-btn:focus-visible { outline: 1px solid rgba(255,255,255,0.3); outline-offset: 2px; }
   #np-reason {
-    font-family: var(--font-mono); font-size: 0.55rem;
+    font-family: var(--font-mono); font-size: 0.57rem;
     letter-spacing: 0.04em; text-transform: none;
-    color: rgba(255,255,255,0.32);
+    color: rgba(255,255,255,0.40);
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
     overflow: hidden;
     padding-left: 0.25rem;
@@ -608,6 +608,7 @@ async function updateArtwork(videoId) {
   // Fade both out, then swap src while invisible
   bgArt.style.opacity = '0';
   artCard.style.opacity = '0';
+  artCard.style.boxShadow = '';
   await new Promise(res => setTimeout(res, 350));
 
   bgArt.src = thumbLo;                // blurred — hq is plenty
@@ -631,6 +632,7 @@ async function updateArtwork(videoId) {
           const [r, g, b] = color.value;
           bgGlow.style.background = `radial-gradient(ellipse at 50% 50%, rgba(${r},${g},${b},0.35) 0%, transparent 70%)`;
           bgGlow.style.opacity = '1';
+          artCard.style.boxShadow = `0 24px 80px rgba(${r},${g},${b},0.45), 0 6px 20px rgba(0,0,0,0.5)`;
         })
         .catch(() => {});
     }
