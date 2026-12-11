@@ -33,7 +33,7 @@
   }
 
   * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
-  html, body { width: 100%; height: 100dvh; background: #000; overflow: hidden; color: #fff; overscroll-behavior: none; }
+  html, body { width: 100%; height: 100dvh; background: #000; overflow: hidden; color: #fff; overscroll-behavior: none; touch-action: manipulation; }
   img { -webkit-touch-callout: none; -webkit-user-drag: none; user-drag: none; pointer-events: none; }
   a, button { touch-action: manipulation; -webkit-touch-callout: none; }
   #np-title { user-select: text; -webkit-user-select: text; cursor: text; }
@@ -363,6 +363,49 @@
     70%  { transform: scale(1.1); }
     100% { transform: scale(1.0); }
   }
+
+  /* ── Double-tap heart (local, Instagram-style) ── */
+  .dt-heart {
+    position: fixed;
+    transform: translate(-50%, -50%) scale(0);
+    pointer-events: none;
+    z-index: 30;
+    width: clamp(80px, 22vmin, 130px);
+    height: clamp(80px, 22vmin, 130px);
+    will-change: transform, opacity;
+  }
+  .dt-heart img {
+    width: 100%; height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+    -webkit-user-drag: none;
+    filter:
+      drop-shadow(0 0 22px rgba(255, 48, 48, 0.72))
+      drop-shadow(0 0  8px rgba(255,160,160, 0.45))
+      drop-shadow(0  3px 10px rgba(0,0,0,0.35));
+  }
+  /* Phase 1 (0–24%): spring pop from 0 → 1.45× overshoot
+     Phase 2 (24–55%): settle through spring oscillation → 1.0×
+     Phase 3 (55–70%): hold fully visible
+     Phase 4 (70–100%): fade out */
+  @keyframes dt-heart-pop {
+    0%   { transform: translate(-50%,-50%) scale(0);    opacity: 0; }
+    6%   { transform: translate(-50%,-50%) scale(0.1);  opacity: 1; }
+    24%  { transform: translate(-50%,-50%) scale(1.45); opacity: 1; }
+    36%  { transform: translate(-50%,-50%) scale(0.88); opacity: 1; }
+    46%  { transform: translate(-50%,-50%) scale(1.1);  opacity: 1; }
+    54%  { transform: translate(-50%,-50%) scale(0.97); opacity: 1; }
+    60%  { transform: translate(-50%,-50%) scale(1.0);  opacity: 1; }
+    70%  { transform: translate(-50%,-50%) scale(1.0);  opacity: 1; }
+    100% { transform: translate(-50%,-50%) scale(1.0);  opacity: 0; }
+  }
+  .dt-heart--pop {
+    animation: dt-heart-pop 1.15s linear forwards;
+  }
+  /* Smaller on desktop — mobile size is thumb-sized, desktop needs restraint */
+  @media (hover: hover) and (pointer: fine) {
+    .dt-heart { width: clamp(50px, 7vmin, 75px); height: clamp(50px, 7vmin, 75px); }
+  }
 </style>
 </head>
 <body>
@@ -497,10 +540,11 @@ createHls();
 video.addEventListener('playing', () => { recoveryAttempts = 0; });
 
 const player = new Plyr(video, {
-  controls: ['play', 'mute', 'volume', 'fullscreen'],
-  hideControls: false, clickToPlay: true,
+  controls: ['play', 'mute', 'volume'],
+  hideControls: false, clickToPlay: false,
   keyboard: { focused: true, global: false },
   tooltips: { controls: false, seek: false },
+  fullscreen: { enabled: false },
 });
 // Keep now-playing visible at all times — song info is context, not a control.
 
@@ -705,7 +749,7 @@ function spawnReaction(emojiObj) {
     rxStage.firstElementChild?.remove();
   }
 
-  const x   = (30 + Math.random() * 30).toFixed(1) + '%';
+  const x   = (40 + Math.random() * 20).toFixed(1) + '%';
   const dur = (4.5 + Math.random() * 1.5).toFixed(2) + 's';
   const wob = (1.0 + Math.random() * 0.7).toFixed(2) + 's';
   const xl  = -(6  + Math.random() * 14).toFixed(1) + 'px';
@@ -824,6 +868,112 @@ tray.addEventListener('click', e => {
   }).catch(() => {});
 });
 
+// ── Stream heart: floats up from bottom, center band (independent from local heart) ──
+function spawnStreamHeart() {
+  if (rxStage.children.length >= MAX_FLOATS) rxStage.firstElementChild?.remove();
+
+  const x   = (40 + Math.random() * 20).toFixed(1) + '%';
+  const dur = (4.5 + Math.random() * 1.5).toFixed(2) + 's';
+  const wob = (1.0 + Math.random() * 0.7).toFixed(2) + 's';
+  const xl  = -(6  + Math.random() * 14).toFixed(1) + 'px';
+  const xr  =  (6  + Math.random() * 14).toFixed(1) + 'px';
+
+  const wrap = document.createElement('div');
+  wrap.className = 'rx-wrap';
+  wrap.style.left = x;
+  wrap.style.setProperty('--dur',    dur);
+  wrap.style.setProperty('--wobble', wob);
+
+  const drift = document.createElement('div');
+  drift.className = 'rx-drift';
+  drift.style.setProperty('--xl', xl);
+  drift.style.setProperty('--xr', xr);
+
+  const em = document.createElement('span');
+  em.className = 'rx-em';
+  em.innerHTML = `<img src="${RX_CDN}/${EMOJIS.find(e => e.key === 'heart').path}" alt="❤️" draggable="false">`;
+
+  drift.appendChild(em);
+  wrap.appendChild(drift);
+  rxStage.appendChild(wrap);
+  setTimeout(() => wrap.remove(), parseFloat(dur) * 1000 + 100);
+}
+
+// ── Double-tap to heart (local, Instagram-style) ──
+const heartObj = EMOJIS.find(e => e.key === 'heart');
+let dtLastTime     = 0;
+let dtTimer        = null;
+let dtSuppressEcho = false;
+
+function spawnLocalHeart(x, y) {
+  const el = document.createElement('div');
+  el.className = 'dt-heart';
+  el.style.left = x + 'px';
+  el.style.top  = y + 'px';
+  el.innerHTML = `<img src="${RX_CDN}/${heartObj.path}" alt="❤️" draggable="false">`;
+  document.body.appendChild(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('dt-heart--pop')));
+  setTimeout(() => el.remove(), 1250);
+
+  dtSuppressEcho = true; // eat our own SSE echo
+  fetch('/react', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ emoji: heartObj.alt, fp: RX_FP }),
+  }).catch(() => {});
+}
+
+document.addEventListener('touchend', e => {
+  // Skip interactive elements — buttons, links, the bottom bar, nav, modals
+  if (e.target.closest('button, a, input, select, textarea, #reactions-tray, #now-playing, #nav, #report-modal, #unmute-prompt, #buffer-loader')) return;
+  const now   = Date.now();
+  const touch = e.changedTouches[0];
+  if (now - dtLastTime < 300) {
+    // Double-tap: cancel the pending play/pause and show heart
+    clearTimeout(dtTimer);
+    dtTimer = null;
+    e.preventDefault();
+    spawnLocalHeart(touch.clientX, touch.clientY);
+    dtLastTime = 0;
+  } else {
+    dtLastTime = now;
+    // Single tap: fire play/pause after 300ms if no second tap arrives
+    dtTimer = setTimeout(() => {
+      dtTimer = null;
+      player.togglePlay();
+    }, 300);
+  }
+}, { passive: false });
+
+// ── Desktop: double-click = heart, single-click = play/pause ──
+if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+  const SKIP = 'button, a, input, select, textarea, #reactions-tray, #now-playing, #nav, #report-modal, #unmute-prompt, #buffer-loader';
+  let desktopClickTimer = null;
+
+  document.addEventListener('click', e => {
+    if (e.target.closest(SKIP)) return;
+    clearTimeout(desktopClickTimer);
+    desktopClickTimer = setTimeout(() => { desktopClickTimer = null; player.togglePlay(); }, 300);
+  });
+
+  document.addEventListener('dblclick', e => {
+    if (e.target.closest(SKIP)) return;
+    clearTimeout(desktopClickTimer);
+    desktopClickTimer = null;
+    spawnLocalHeart(e.clientX, e.clientY);
+  });
+}
+
+// ── Client-side reaction throttle ──
+// Even with 100 spamming clients, each browser only renders at a sane visual rate.
+// makeThrottle returns a function that returns true at most once per minGapMs.
+function makeThrottle(minGapMs) {
+  let last = 0;
+  return () => { const now = Date.now(); if (now - last < minGapMs) return false; last = now; return true; };
+}
+const canShowHeart    = makeThrottle(300); // ≤ ~3 stream hearts/s
+const canShowReaction = makeThrottle(180); // ≤ ~5 other emoji/s
+
 let sseRetryDelay = 1000;
 function connectSSE() {
   const es = new EventSource('/events');
@@ -832,7 +982,13 @@ function connectSSE() {
   es.addEventListener('reaction', (e) => {
     const { emoji } = JSON.parse(e.data);
     const emojiObj = EMOJIS.find(em => em.alt === emoji);
-    if (emojiObj) spawnReaction(emojiObj);
+    if (!emojiObj) return;
+    if (emojiObj.key === 'heart') {
+      if (dtSuppressEcho) { dtSuppressEcho = false; return; } // skip our own echo
+      if (canShowHeart()) spawnStreamHeart();
+    } else {
+      if (canShowReaction()) spawnReaction(emojiObj);
+    }
   });
   es.onopen = () => { sseRetryDelay = 1000; };
   es.onerror = () => {
