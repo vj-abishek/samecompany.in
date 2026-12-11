@@ -729,6 +729,7 @@ function spawnReaction(emojiObj) {
 }
 
 let reportedVideoId = '';
+let reportModalPushed = false;
 
 const reportBtn    = document.getElementById('report-btn');
 const reportModal  = document.getElementById('report-modal');
@@ -747,13 +748,25 @@ function openModal() {
   reportModal.hidden = false;
   reportModal.querySelector('.report-reason').focus();
   document.addEventListener('keydown', trapFocus);
+  history.pushState({ modal: 'report' }, '');
+  reportModalPushed = true;
 }
 
-function hideConfirm() {
+function hideConfirm(fromPopstate = false) {
   reportModal.hidden = true;
   document.removeEventListener('keydown', trapFocus);
   reportBtn.focus();
+  if (reportModalPushed && !fromPopstate) {
+    reportModalPushed = false;
+    history.back();
+  } else {
+    reportModalPushed = false;
+  }
 }
+
+window.addEventListener('popstate', () => {
+  if (reportModalPushed) hideConfirm(true);
+});
 
 reportBtn.addEventListener('click', openModal);
 reportModal.addEventListener('click', e => { if (e.target === reportModal) hideConfirm(); });
