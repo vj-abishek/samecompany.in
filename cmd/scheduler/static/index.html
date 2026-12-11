@@ -138,38 +138,52 @@
   #now-playing .np-link:not([href="#"]) .np-yt-icon { display: block; }
   #now-playing .np-link:not([href="#"]):hover .np-yt-icon { opacity: 0.8; }
   #now-playing.fade { opacity: 0; }
-  #report-wrap {
-    margin-left: auto; flex-shrink: 0;
-    display: flex; align-items: center; gap: 0.4rem;
-  }
+  #report-wrap { margin-left: auto; flex-shrink: 0; }
   #report-btn {
     background: none; border: none; cursor: pointer;
+    font-family: var(--font-mono); font-size: 0.6rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
     color: rgba(255,255,255,0.25);
     padding: 0;
     transition: color 0.15s;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
-    display: flex; align-items: center;
   }
   #report-btn:hover { color: rgba(255,255,255,0.55); }
   #report-btn.reported { color: rgba(255,255,255,0.15); pointer-events: none; }
-  #report-confirm {
-    display: flex; align-items: center; gap: 0.4rem;
-    font-family: var(--font-mono); font-size: 0.6rem;
-    letter-spacing: 0.1em; text-transform: uppercase;
+  #report-modal {
+    position: fixed; inset: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.55);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   }
-  #report-confirm[hidden] { display: none; }
+  #report-modal[hidden] { display: none; }
+  #report-modal-box {
+    background: rgba(0,0,0,0.92);
+    border: 1px solid rgba(255,255,255,0.1);
+    padding: 1.75rem 2.25rem;
+    display: flex; flex-direction: column; align-items: center; gap: 1.5rem;
+    min-width: 240px;
+  }
+  #report-modal-msg {
+    font-family: var(--font-mono); font-size: 0.65rem;
+    letter-spacing: 0.12em; text-transform: uppercase;
+    color: rgba(255,255,255,0.65);
+    text-align: center;
+  }
+  #report-modal-actions { display: flex; gap: 2rem; }
   #report-yes, #report-no {
     background: none; border: none; cursor: pointer;
-    font: inherit; letter-spacing: inherit; text-transform: inherit;
-    color: rgba(255,255,255,0.45);
+    font-family: var(--font-mono); font-size: 0.6rem;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    color: rgba(255,255,255,0.4);
     padding: 0;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
     transition: color 0.15s;
   }
-  #report-yes:hover { color: rgba(255,255,255,0.8); }
-  #report-no:hover  { color: rgba(255,255,255,0.8); }
+  #report-yes:hover { color: rgba(255,255,255,0.9); }
+  #report-no:hover  { color: rgba(255,255,255,0.9); }
   #np-reason {
     font-family: var(--font-mono); font-size: 0.55rem;
     letter-spacing: 0.04em; text-transform: none;
@@ -381,20 +395,7 @@
       </svg>
     </a>
     <div id="report-wrap">
-      <button id="report-btn" style="display:none">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none">
-          <path d="M17 2H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3l2 4a1 1 0 0 0 2 0v-4h3a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2Z"
-                stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-        </svg>
-      </button>
-      <span id="report-confirm" hidden>
-        <span class="np-sep">·</span>
-        <span class="np-label">Report?</span>
-        <span class="np-sep">·</span>
-        <button id="report-yes">Y</button>
-        <span class="np-sep">/</span>
-        <button id="report-no">N</button>
-      </span>
+      <button id="report-btn" style="display:none">Report</button>
     </div>
   </div>
   <span id="np-reason"></span>
@@ -410,6 +411,16 @@
 <div id="unmute-prompt">Tap to unmute</div>
 
 <div id="reactions-tray"></div>
+
+<div id="report-modal" hidden>
+  <div id="report-modal-box">
+    <p id="report-modal-msg">Flag this song for the DJ?</p>
+    <div id="report-modal-actions">
+      <button id="report-yes">Yes</button>
+      <button id="report-no">Cancel</button>
+    </div>
+  </div>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/@fingerprintjs/fingerprintjs@4/dist/fp.min.js"></script>
 <script src="/config.js"></script>
@@ -699,24 +710,16 @@ function spawnReaction(emojiObj) {
 }
 
 let reportedVideoId = '';
-let reportConfirmTimer = null;
 
-const reportBtn     = document.getElementById('report-btn');
-const reportConfirm = document.getElementById('report-confirm');
-const reportYes     = document.getElementById('report-yes');
-const reportNo      = document.getElementById('report-no');
+const reportBtn   = document.getElementById('report-btn');
+const reportModal = document.getElementById('report-modal');
+const reportYes   = document.getElementById('report-yes');
+const reportNo    = document.getElementById('report-no');
 
-function hideConfirm() {
-  reportConfirm.hidden = true;
-  clearTimeout(reportConfirmTimer);
-  reportConfirmTimer = null;
-}
+function hideConfirm() { reportModal.hidden = true; }
 
-reportBtn.addEventListener('click', () => {
-  reportConfirm.hidden = false;
-  reportConfirmTimer = setTimeout(hideConfirm, 4000);
-});
-
+reportBtn.addEventListener('click', () => { reportModal.hidden = false; });
+reportModal.addEventListener('click', e => { if (e.target === reportModal) hideConfirm(); });
 reportNo.addEventListener('click', hideConfirm);
 
 reportYes.addEventListener('click', () => {
