@@ -226,6 +226,121 @@ func runReactionFlusher(sqlDB *sql.DB) {
 
 // --- End reactions ---
 
+// --- Reports ---
+
+type reportEvent struct {
+	SongID, Title, Artist string
+}
+
+var rpCh = make(chan reportEvent, 128)
+
+const (
+	reportMax    = 1
+	reportWindow = 24 * time.Hour
+)
+
+var reportLimiter = &rateLimiter{buckets: make(map[string][]time.Time)}
+
+func handleReport(h *hub.Hub) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, 256)
+
+		var payload struct {
+			VideoID string `json:"video_id"`
+			FP      string `json:"fp"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+
+		if payload.VideoID == "" {
+			http.Error(w, "missing video_id", http.StatusBadRequest)
+			return
+		}
+
+		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
+			ip = realIP
+		}
+
+		fp := payload.FP
+		if !isHexFP(fp) {
+			fp = ip
+		}
+
+		key := payload.VideoID + ":" + fp
+		if !reportLimiter.AllowN(key, reportMax, reportWindow) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		var np struct {
+			Title  string `json:"title"`
+			Artist string `json:"artist"`
+		}
+		if last := h.Last(); last.Name == "now-playing" {
+			json.Unmarshal(last.Data, &np) //nolint:errcheck
+		}
+
+		select {
+		case rpCh <- reportEvent{
+			SongID: payload.VideoID,
+			Title:  np.Title,
+			Artist: np.Artist,
+		}:
+		default:
+		}
+
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+const upsertReport = `
+	INSERT INTO song_reports (song_id, count, title, artist, last_at)
+	VALUES (?, 1, ?, ?, unixepoch())
+	ON CONFLICT(song_id) DO UPDATE
+		SET count=count+1, title=excluded.title,
+		    artist=excluded.artist, last_at=unixepoch()`
+
+func runReportFlusher(sqlDB *sql.DB) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	var buf []reportEvent
+
+	for {
+		select {
+		case ev := <-rpCh:
+			buf = append(buf, ev)
+			if len(buf) < 32 {
+				continue
+			}
+		case <-ticker.C:
+			if len(buf) == 0 {
+				continue
+			}
+		}
+		tx, err := sqlDB.Begin()
+		if err != nil {
+			continue
+		}
+		for _, ev := range buf {
+			tx.Exec(upsertReport, ev.SongID, ev.Title, ev.Artist) //nolint:errcheck
+		}
+		if err = tx.Commit(); err != nil {
+			tx.Rollback() //nolint:errcheck
+		}
+		buf = buf[:0]
+	}
+}
+
+// --- End reports ---
+
 // manifestEntry mirrors the JSON written by ingest.sh
 type manifestEntry struct {
 	R2Key      string   `json:"r2_key"`
@@ -287,10 +402,21 @@ func main() {
 	)`); err != nil {
 		log.Fatalf("create song_reactions: %v", err)
 	}
+	if _, err := sqlDB.Exec(`CREATE TABLE IF NOT EXISTS song_reports (
+		song_id  TEXT PRIMARY KEY,
+		count    INTEGER NOT NULL DEFAULT 0,
+		title    TEXT,
+		artist   TEXT,
+		last_at  INTEGER
+	)`); err != nil {
+		log.Fatalf("create song_reports: %v", err)
+	}
 
 	startLimiterCleanup(reactionLimiter, broadcastWindow)
 	startLimiterCleanup(reactionDbLimiter, dbWriteWindow)
+	startLimiterCleanup(reportLimiter, reportWindow)
 	go runReactionFlusher(sqlDB)
+	go runReportFlusher(sqlDB)
 
 	hlsDir := getEnv("HLS_DIR", "/tmp/hls")
 	bucket := mustEnv("R2_BUCKET_NAME")
@@ -329,6 +455,7 @@ func main() {
 	sseAddr := getEnv("SSE_ADDR", ":8081")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/react", handleReact(h))
+	mux.HandleFunc("/report", handleReport(h))
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)
 		if !ok {
