@@ -158,6 +158,7 @@
     font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
   }
+  #report-confirm[hidden] { display: none; }
   #report-yes, #report-no {
     background: none; border: none; cursor: pointer;
     font: inherit; letter-spacing: inherit; text-transform: inherit;
@@ -230,7 +231,7 @@
   #art-stage {
     position: fixed; inset: 0; z-index: 1;
     display: flex; align-items: center; justify-content: center;
-    padding: 64px 2rem 88px;
+    padding: 64px 2rem 160px;
     pointer-events: none;
   }
   #art-card {
@@ -269,7 +270,7 @@
   }
   #reactions-tray {
     position: fixed;
-    bottom: calc(68px + 5rem);
+    bottom: calc(68px + 4rem);
     left: 50%;
     transform: translateX(-50%);
     display: flex; align-items: center; gap: 2px;
