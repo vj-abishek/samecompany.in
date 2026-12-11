@@ -420,7 +420,7 @@ video.addEventListener('playing', () => { recoveryAttempts = 0; });
 
 const player = new Plyr(video, {
   controls: ['play', 'mute', 'volume', 'fullscreen'],
-  hideControls: true, clickToPlay: true,
+  hideControls: false, clickToPlay: true,
   keyboard: { focused: true, global: false },
   tooltips: { controls: false, seek: false },
 });
