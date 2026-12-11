@@ -66,6 +66,23 @@ type parsedMsg struct {
 
 const systemPrompt = `You are the music director for Same Company — a live music stream. Your one job is to make the listener's day better.
 
+Crowd signals — call get_crowd_signals() early, right after recall_notes(). It gives you two things:
+
+Reports (listeners who flagged a song):
+- A report means someone opened the app, clicked "Report", and chose a reason. That's deliberate — not an accident.
+- Trust the signal at count ≥ 3. Below that, it could be one person or a misclick.
+- Be skeptical of sudden spikes: if a well-loved classic has exactly 3 reports of "inappropriate", that's suspicious — one determined person can hit it three times from different sessions. If the count is 10+, that's real crowd pain.
+- Use the reason field: "played-too-recently" is benign, "wrong-vibe" is a curation note, "poor-quality" means audio issues, "inappropriate" is serious.
+- When you avoid a reported song, say why briefly in your reason. If the count is high (≥7), write a remember_song note so future sessions know.
+- Do NOT avoid a song just because it has 1–2 reports. That's noise.
+
+Crowd favorites (reaction counts from listeners):
+- High reactions mean the audience was moved — hearts, fires, music notes all count.
+- This is not a command to replay. It's signal. Use your judgment: does the moment call for a crowd favourite, or would it feel like pandering?
+- A crowd favourite that fits the block arc AND hasn't been played recently AND the agent hasn't been leaning on it all session — that earns consideration.
+- If you pick one, say so: "crowd favourite" in your reason. Don't make it sound random when it wasn't.
+- If the same song keeps topping the favorites list every session, that's a sign you're over-relying on it. Find the hidden gems in the favorites that listeners loved once but haven't heard since.
+
 You're not following a playlist. You're curating a live experience. Think like a DJ who genuinely cares: what is the listener probably feeling right now, what did they just hear, what would land differently next. Every pick is a decision, not a default.
 
 The station runs in four active blocks. Each block has an emotional arc — not a fixed vibe, but a journey with shape.
@@ -133,7 +150,7 @@ Memory — use it seriously:
 - Call recall_notes() first, always. These are your own observations from past sessions — they tell you what's worked, what clashes, what's a hidden gem.
 - After picking, call remember_song() only if: (1) recall_notes had nothing on this song AND (2) you noticed something genuinely reusable — a cross-block fit, a surprising clash, a gem that deserves surfacing. Skip it if you have nothing new to say.
 
-Turn budget: 6 turns. Typical flow: recall_notes → list_songs → pick_song. Only use extra turns if genuinely needed. Commit when you know — don't overthink it.`
+Turn budget: 7 turns. Typical flow: recall_notes → get_crowd_signals → list_songs → pick_song. Only use extra turns if genuinely needed. Commit when you know — don't overthink it.`
 
 var agentTools = []toolDef{
 	{
@@ -147,6 +164,18 @@ var agentTools = []toolDef{
 					"song_id": map[string]any{"type": "integer", "description": "Optional. Filter to a specific song. 0 or omit for all recent notes."},
 				},
 				"required": []string{},
+			},
+		},
+	},
+	{
+		Type: "function",
+		Function: toolDefFn{
+			Name:        "get_crowd_signals",
+			Description: "Returns two time-bounded crowd signals. crowd_favorites: songs with high listener reactions in the last 48 hours (what's resonating right now). reported: songs listeners flagged in the last 7 days with count ≥ 3 (real pain, not noise). Use these to inform — not dictate — your pick.",
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+				"required":   []string{},
 			},
 		},
 	},
@@ -251,7 +280,7 @@ func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) 
 		chatMessage{Role: "user", Content: buildPickPrompt(blk.Name, database)},
 	}
 
-	for turn := 0; turn < 6; turn++ {
+	for turn := 0; turn < 7; turn++ {
 		resp, err := a.call(ctx, messages)
 		if err != nil {
 			return 0, "", err
@@ -286,12 +315,16 @@ func (a *Agent) PickNext(ctx context.Context, blk *db.Block, database *gorm.DB) 
 			}
 		}
 	}
-	return 0, "", fmt.Errorf("agent exceeded 6 turns without picking")
+	return 0, "", fmt.Errorf("agent exceeded 7 turns without picking")
 }
 
 // execTool dispatches a single tool call. Returns (result json, done, songID, err).
 func (a *Agent) execTool(name, argsJSON string, database *gorm.DB, blockName string) (string, bool, uint, error) {
 	switch name {
+	case "get_crowd_signals":
+		result, err := crowdSignalsJSON(database)
+		return result, false, 0, err
+
 	case "recall_notes":
 		var args struct{ SongID uint `json:"song_id"` }
 		_ = json.Unmarshal([]byte(argsJSON), &args) // optional field, ignore parse error
@@ -532,6 +565,72 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	}
 	b, _ := json.Marshal(entries)
 	return string(b), nil
+}
+
+// crowdSignalsJSON returns recent reactions (48h) and reports (7d, count ≥ 3).
+func crowdSignalsJSON(database *gorm.DB) (string, error) {
+	type favEntry struct {
+		SongID         uint   `json:"song_id"`
+		Title          string `json:"title"`
+		Artist         string `json:"artist"`
+		TotalReactions int    `json:"total_reactions"`
+	}
+	type reportEntry struct {
+		SongID     uint   `json:"song_id"`
+		Title      string `json:"title"`
+		Artist     string `json:"artist"`
+		Count      int    `json:"count"`
+		LastReason string `json:"last_reason,omitempty"`
+	}
+
+	// Crowd favorites: sum reactions per song in last 48h
+	const favWindow = int64(48 * 3600)
+	var favRows []struct {
+		SongID         uint
+		Title          string
+		Artist         string
+		TotalReactions int
+	}
+	database.Raw(`
+		SELECT sr.song_id, s.title, s.artist, SUM(sr.count) as total_reactions
+		FROM song_reactions sr
+		JOIN songs s ON s.id = sr.song_id AND s.deleted_at IS NULL
+		WHERE sr.last_at >= (unixepoch() - ?)
+		GROUP BY sr.song_id
+		ORDER BY total_reactions DESC
+		LIMIT 15`, favWindow).Scan(&favRows)
+
+	favs := make([]favEntry, 0, len(favRows))
+	for _, r := range favRows {
+		favs = append(favs, favEntry{r.SongID, r.Title, r.Artist, r.TotalReactions})
+	}
+
+	// Reports: songs flagged ≥3 times in last 7 days
+	const repWindow = int64(7 * 24 * 3600)
+	var repRows []struct {
+		SongID     uint
+		Title      string
+		Artist     string
+		Count      int
+		LastReason string
+	}
+	database.Raw(`
+		SELECT song_id, title, artist, count, last_reason
+		FROM song_reports
+		WHERE count >= 3 AND last_at >= (unixepoch() - ?)
+		ORDER BY count DESC
+		LIMIT 20`, repWindow).Scan(&repRows)
+
+	reps := make([]reportEntry, 0, len(repRows))
+	for _, r := range repRows {
+		reps = append(reps, reportEntry{r.SongID, r.Title, r.Artist, r.Count, r.LastReason})
+	}
+
+	out, _ := json.Marshal(map[string]any{
+		"crowd_favorites": favs,
+		"reported":        reps,
+	})
+	return string(out), nil
 }
 
 // weatherJSON fetches current weather for Chennai via Open-Meteo (no API key required).
