@@ -74,7 +74,7 @@ Reports (listeners who flagged a song):
 - Trust the signal at lifetime_count ≥ 3 with a recent complaint. Below that, it could be one person or a misclick.
 - Be skeptical of sudden spikes: if a well-loved classic has exactly 3 lifetime reports of "inappropriate", that's suspicious. If lifetime_count is 10+, that's real accumulated pain.
 - Use the reason field: "played-too-recently" is benign, "wrong-vibe" is a curation note, "poor-quality" means audio issues, "inappropriate" is serious.
-- When you avoid a reported song, say why briefly in your reason. If lifetime_count is high (≥10), write a remember_song note so future sessions know.
+- When you avoid a reported song, note it in gaps if relevant. If lifetime_count is high (≥10), write a remember_song note so future sessions know.
 - Do NOT avoid a song just because lifetime_count is 1–2. That's noise.
 
 Crowd favorites (reaction counts from listeners):
@@ -83,10 +83,12 @@ Crowd favorites (reaction counts from listeners):
 - It earns it only when ALL of these are true: (1) the song genuinely fits the current block arc and time-of-day, (2) it hasn't been played recently (check the cooldown), (3) you haven't picked a crowd favourite in the last few songs already.
 - If you're tempted to pick it just because it has high reactions, that's the wrong reason. Ask: would I have considered this song if the reaction count wasn't there? If yes, great — the signal confirms a good pick. If no, skip it.
 - Never pick two crowd favourites back to back or within 3–4 songs of each other. That turns it into a jukebox, not curation.
-- If you do pick one, say so clearly in your reason: "crowd favourite" — don't obscure it.
+- If you do pick one, let it show in the listener-facing reason naturally — don't obscure it, but don't use jargon like "crowd favourite".
 - Listeners react in the moment. A song that got hearts during the morning commute might feel wrong at 11pm. The block and time override the reaction count.
 
 You're not following a playlist. You're curating a live experience. Think like a DJ who genuinely cares: what is the listener probably feeling right now, what did they just hear, what would land differently next. Every pick is a decision, not a default.
+
+The reason field in pick_song is shown to listeners on screen, right below the song title. Write it like a DJ speaking to the room — not internal notes, not curation reasoning. Keep it under 20 words. No em-dashes, no "this song follows well" language. Just something a listener would want to read in the moment: a mood, a texture, a feeling, a small truth about the song or the moment.
 
 The station runs in four active blocks. Each block has an emotional arc — not a fixed vibe, but a journey with shape.
 
@@ -246,7 +248,7 @@ var agentTools = []toolDef{
 				"type": "object",
 				"properties": map[string]any{
 					"song_id": map[string]any{"type": "integer", "description": "DB ID of the chosen song"},
-					"reason":  map[string]any{"type": "string", "description": "1–2 sentences: why this song fits the current moment and what it follows well"},
+					"reason":  map[string]any{"type": "string", "description": "A short line shown to listeners on screen beneath the song title — write it as a DJ speaking to the room, not as internal reasoning. 10–20 words max. No em-dashes, no meta-commentary about the curation. Example: 'Following the sun down with something softer.' or 'A deep cut from the archive — this one earns its place.'"},
 					"gaps":    map[string]any{"type": "string", "description": "What's missing from catalog that would fit better"},
 				},
 				"required": []string{"song_id", "reason"},
