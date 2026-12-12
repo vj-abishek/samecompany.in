@@ -19,9 +19,10 @@
     --font-display: 'Space Grotesk', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', 'Courier New', monospace;
     --live-red: #e00;
+    --plyr-h: 52px;
     --plyr-color-main: #e00;
     --plyr-font-family: var(--font-mono);
-    --plyr-video-controls-background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.85));
+    --plyr-video-controls-background: #000;
     --plyr-video-background: transparent;
     --plyr-menu-background: rgba(12,12,12,0.98);
     --plyr-menu-color: rgba(255,255,255,0.8);
@@ -40,6 +41,7 @@
 
   .plyr, .plyr--video { width: 100vw !important; height: 100dvh !important; background: transparent !important; }
   .plyr video { object-fit: contain; }
+  .plyr__controls { height: var(--plyr-h) !important; padding: 0 10px !important; align-items: center !important; }
   .plyr__menu__container { background: rgba(12,12,12,0.98) !important; color: rgba(255,255,255,0.8) !important; }
   .plyr__tooltip { background: rgba(12,12,12,0.95) !important; color: rgba(255,255,255,0.8) !important; }
   .plyr__tooltip::before { border-top-color: rgba(12,12,12,0.95) !important; }
@@ -62,9 +64,7 @@
     color: rgba(255,255,255,0.3);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  #nav-right {
-    display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0;
-  }
+  #nav-right { display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; }
   #live-badge {
     display: flex; align-items: center; gap: 0.4em;
     font-family: var(--font-mono); font-size: 0.6rem;
@@ -86,11 +86,9 @@
   }
   #show-name:empty { display: none; }
   #listener-count {
-    display: none;
-    align-items: center; gap: 0.35em;
+    display: none; align-items: center; gap: 0.35em;
     font-family: var(--font-mono); font-size: 0.6rem;
-    letter-spacing: 0.08em;
-    color: rgba(255,255,255,0.3);
+    letter-spacing: 0.08em; color: rgba(255,255,255,0.3);
     flex-shrink: 0;
   }
   @keyframes count-bump {
@@ -98,16 +96,12 @@
     35%  { color: rgba(255,255,255,0.75); }
     100% { color: rgba(255,255,255,0.3); }
   }
-  #listener-count.bump {
-    animation: count-bump 400ms ease-out forwards;
-  }
+  #listener-count.bump { animation: count-bump 400ms ease-out forwards; }
 
   #now-playing {
-    position: fixed; bottom: 68px; left: 0; right: 0;
-    background: rgba(0,0,0,0.88);
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-    border-top: 1px solid rgba(255,255,255,0.09);
-    padding: 0.55rem 1rem;
+    position: fixed; bottom: var(--plyr-h); left: 0; right: 0;
+    background: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.72) 30%, #000 70%);
+    padding: 1.5rem 1rem 0.55rem;
     display: flex; flex-direction: column; gap: 0.3rem;
     font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
@@ -115,7 +109,7 @@
     transition: opacity 0.4s;
   }
   #now-playing .np-row { display: flex; align-items: center; gap: 1rem; overflow: hidden; min-width: 0; }
-  #now-playing .np-label { color: rgba(255,255,255,0.45); flex-shrink: 0; }
+  #now-playing .np-label { color: rgba(255,255,255,0.28); flex-shrink: 0; font-size: 0.55rem; }
   #now-playing .np-link {
     display: flex; align-items: center; gap: 0.75rem;
     overflow: hidden; min-width: 0; flex: 1;
@@ -125,18 +119,18 @@
   #now-playing .np-link:not([href="#"]):hover .np-title { color: #fff; }
   #now-playing .np-link:not([href="#"]):hover .np-artist { color: rgba(255,255,255,0.6); }
   #now-playing .np-title {
-    color: rgba(255,255,255,0.8);
+    color: rgba(255,255,255,0.9);
+    font-size: 0.7rem;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     transition: color 0.15s;
   }
   #now-playing .np-sep { color: rgba(255,255,255,0.2); flex-shrink: 0; }
   #now-playing .np-artist {
-    color: rgba(255,255,255,0.35); flex-shrink: 0; white-space: nowrap;
+    color: rgba(255,255,255,0.3); flex-shrink: 0; white-space: nowrap;
     transition: color 0.15s;
   }
   #now-playing .np-yt-icon {
-    flex-shrink: 0; opacity: 0.35; transition: opacity 0.15s;
-    display: none;
+    flex-shrink: 0; opacity: 0.35; transition: opacity 0.15s; display: none;
   }
   #now-playing .np-link:not([href="#"]) .np-yt-icon { display: block; }
   #now-playing .np-link:not([href="#"]):hover .np-yt-icon { opacity: 0.8; }
@@ -149,8 +143,7 @@
     color: rgba(255,255,255,0.25);
     padding: 0.25rem 0;
     transition: color 0.15s;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
   }
   #report-btn:hover { color: rgba(255,255,255,0.55); }
   #report-btn.reported { color: rgba(255,255,255,0.15); pointer-events: none; }
@@ -172,33 +165,26 @@
   #report-modal-msg {
     font-family: var(--font-mono); font-size: 0.65rem;
     letter-spacing: 0.12em; text-transform: uppercase;
-    color: rgba(255,255,255,0.65);
-    text-align: center;
+    color: rgba(255,255,255,0.65); text-align: center;
   }
   #report-reasons { display: flex; flex-direction: column; width: 100%; }
   .report-reason {
     background: none; border: none; border-bottom: 1px solid rgba(255,255,255,0.07);
-    cursor: pointer;
-    font-family: var(--font-mono); font-size: 0.6rem;
+    cursor: pointer; font-family: var(--font-mono); font-size: 0.6rem;
     letter-spacing: 0.1em; text-transform: uppercase;
-    color: rgba(255,255,255,0.4);
-    padding: 0.55rem 0; text-align: left;
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
+    color: rgba(255,255,255,0.4); padding: 0.55rem 0; text-align: left;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
     transition: color 0.15s;
   }
   .report-reason:last-child { border-bottom: none; }
-  .report-reason:hover,
-  .report-reason:focus-visible { color: rgba(255,255,255,0.9); }
+  .report-reason:hover, .report-reason:focus-visible { color: rgba(255,255,255,0.9); }
   .report-reason:focus-visible { outline: 1px solid rgba(255,255,255,0.3); outline-offset: 2px; }
   #report-cancel {
     background: none; border: none; cursor: pointer;
     font-family: var(--font-mono); font-size: 0.55rem;
     letter-spacing: 0.1em; text-transform: uppercase;
-    color: rgba(255,255,255,0.22);
-    padding: 0; margin-top: 0.25rem; align-self: center;
-    -webkit-tap-highlight-color: transparent;
-    transition: color 0.15s;
+    color: rgba(255,255,255,0.22); padding: 0; margin-top: 0.25rem; align-self: center;
+    -webkit-tap-highlight-color: transparent; transition: color 0.15s;
   }
   #report-cancel:hover { color: rgba(255,255,255,0.6); }
   #report-cancel:focus-visible { outline: 1px solid rgba(255,255,255,0.2); outline-offset: 2px; color: rgba(255,255,255,0.6); }
@@ -206,7 +192,7 @@
   #np-reason {
     font-family: var(--font-mono); font-size: 0.57rem;
     letter-spacing: 0.04em; text-transform: none;
-    color: rgba(255,255,255,0.40);
+    color: rgba(255,255,255,0.35);
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
     overflow: hidden;
     padding-left: 0.25rem;
@@ -215,11 +201,9 @@
   }
   #np-reason.visible { visibility: visible; max-height: none; }
 
-  /* iOS doesn't allow JS volume control — hide only the slider, keep the mute button */
   @media (pointer: coarse) {
     .plyr__volume input[type=range] { display: none !important; }
   }
-
   @media (max-width: 600px) {
     #nav .tagline { display: none; }
     #np-reason { -webkit-line-clamp: 1; }
@@ -227,8 +211,8 @@
   }
 
   #unmute-prompt {
-    display: none;
-    position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    display: none; position: fixed;
+    top: 50%; left: 50%; transform: translate(-50%,-50%);
     background: rgba(0,0,0,0.85); color: rgba(255,255,255,0.85);
     padding: 0.75rem 1.5rem;
     font-family: var(--font-mono); font-size: 0.6875rem;
@@ -238,17 +222,13 @@
   }
 
   /* ── Artwork backdrop ── */
-  #bg-layer {
-    position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #000;
-  }
+  #bg-layer { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #000; }
   #bg-art {
     position: absolute; inset: -80px;
     width: calc(100% + 160px); height: calc(100% + 160px);
     object-fit: cover;
     filter: blur(70px) saturate(1.5) brightness(0.55);
-    opacity: 0;
-    transition: opacity 0.9s ease;
-    will-change: opacity;
+    opacity: 0; transition: opacity 0.9s ease; will-change: opacity;
   }
   #bg-vignette {
     position: absolute; inset: 0;
@@ -256,8 +236,7 @@
   }
   #bg-color-glow {
     position: absolute; inset: 0;
-    opacity: 0;
-    transition: background 1.2s ease, opacity 1.2s ease;
+    opacity: 0; transition: background 1.2s ease, opacity 1.2s ease;
   }
 
   /* ── Centered artwork card ── */
@@ -270,61 +249,49 @@
   #art-card {
     display: block;
     width: min(500px, 80vw, 56vh);
-    aspect-ratio: 1;
-    object-fit: cover;
-    border-radius: 10px;
+    aspect-ratio: 1; object-fit: cover;
     box-shadow: 0 24px 80px rgba(0,0,0,0.65), 0 6px 20px rgba(0,0,0,0.5);
-    opacity: 0;
-    transition: opacity 0.7s ease;
-    will-change: opacity;
+    opacity: 0; transition: opacity 0.7s ease; will-change: opacity;
   }
 
   #buffer-loader {
-    display: none;
-    position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    display: none; position: fixed;
+    top: 50%; left: 50%; transform: translate(-50%,-50%);
     z-index: 25;
   }
   #buffer-loader.visible { display: block; }
-  #buffer-loader svg {
-    animation: spin 0.9s linear infinite;
-    opacity: 0.6;
-  }
+  #buffer-loader svg { animation: spin 0.9s linear infinite; opacity: 0.6; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
   /* ── Reactions ── */
   #reaction-stage {
-    position: fixed;
-    bottom: 68px;
-    left: 0; right: 0;
-    height: 65vh;
-    pointer-events: none;
-    z-index: 12;
-    overflow: hidden;
+    position: fixed; bottom: var(--plyr-h);
+    left: 0; right: 0; height: 65vh;
+    pointer-events: none; z-index: 12; overflow: hidden;
   }
   #reactions-tray {
     position: fixed;
-    bottom: calc(68px + 4.5rem);
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex; align-items: center; gap: 2px;
+    bottom: calc(var(--plyr-h) + 4.5rem);
+    left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 0;
+    background: rgba(10,10,10,0.75);
+    border: 1px solid rgba(255,255,255,0.08);
+    padding: 3px 6px;
     z-index: 15;
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   }
   .rx-btn {
     background: none; border: none; cursor: pointer;
-    padding: 4px 6px;
+    padding: 3px 5px;
     transition: transform 0.15s;
-    -webkit-tap-highlight-color: transparent;
-    -webkit-touch-callout: none;
-    touch-action: manipulation;
-    user-select: none; -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none;
     display: flex; align-items: center; justify-content: center;
   }
   .rx-btn img {
-    width: 1.75rem; height: 1.75rem; display: block;
-    pointer-events: none;
-    -webkit-user-drag: none;
-    filter: grayscale(0.2) brightness(0.8);
-    transition: filter 0.2s;
+    width: 1.5rem; height: 1.5rem; display: block;
+    pointer-events: none; -webkit-user-drag: none;
+    filter: grayscale(0.15) brightness(0.85); transition: filter 0.2s;
   }
   .rx-btn:hover img  { filter: none; }
   .rx-btn:active     { transform: scale(0.82); }
@@ -332,21 +299,15 @@
   .rx-btn.fired img  { filter: grayscale(0.7) brightness(0.4); transition: filter 0s; }
 
   .rx-wrap {
-    position: absolute;
-    bottom: 0;
-    pointer-events: none;
+    position: absolute; bottom: 0; pointer-events: none;
     animation: rx-y var(--dur) ease-out forwards;
   }
-  .rx-drift {
-    animation: rx-x var(--wobble) ease-in-out alternate infinite;
-  }
+  .rx-drift { animation: rx-x var(--wobble) ease-in-out alternate infinite; }
   .rx-em {
-    display: block;
-    width: 2.2rem; height: 2.2rem;
+    display: block; width: 2rem; height: 2rem;
     animation: rx-pop 0.3s cubic-bezier(0.68, -0.4, 0.27, 1.5) forwards;
   }
   .rx-em img { width: 100%; height: 100%; object-fit: contain; }
-
   @keyframes rx-y {
     0%   { transform: translateY(0);     opacity: 0; }
     6%   { opacity: 1; }
@@ -364,30 +325,21 @@
     100% { transform: scale(1.0); }
   }
 
-  /* ── Double-tap heart (local, Instagram-style) ── */
+  /* ── Double-tap heart ── */
   .dt-heart {
-    position: fixed;
-    transform: translate(-50%, -50%) scale(0);
-    pointer-events: none;
-    z-index: 30;
-    width: clamp(80px, 22vmin, 130px);
-    height: clamp(80px, 22vmin, 130px);
+    position: fixed; transform: translate(-50%, -50%) scale(0);
+    pointer-events: none; z-index: 30;
+    width: clamp(80px, 22vmin, 130px); height: clamp(80px, 22vmin, 130px);
     will-change: transform, opacity;
   }
   .dt-heart img {
-    width: 100%; height: 100%;
-    object-fit: contain;
-    pointer-events: none;
-    -webkit-user-drag: none;
+    width: 100%; height: 100%; object-fit: contain;
+    pointer-events: none; -webkit-user-drag: none;
     filter:
       drop-shadow(0 0 22px rgba(255, 48, 48, 0.72))
       drop-shadow(0 0  8px rgba(255,160,160, 0.45))
       drop-shadow(0  3px 10px rgba(0,0,0,0.35));
   }
-  /* Phase 1 (0–24%): spring pop from 0 → 1.45× overshoot
-     Phase 2 (24–55%): settle through spring oscillation → 1.0×
-     Phase 3 (55–70%): hold fully visible
-     Phase 4 (70–100%): fade out */
   @keyframes dt-heart-pop {
     0%   { transform: translate(-50%,-50%) scale(0);    opacity: 0; }
     6%   { transform: translate(-50%,-50%) scale(0.1);  opacity: 1; }
@@ -399,10 +351,7 @@
     70%  { transform: translate(-50%,-50%) scale(1.0);  opacity: 1; }
     100% { transform: translate(-50%,-50%) scale(1.0);  opacity: 0; }
   }
-  .dt-heart--pop {
-    animation: dt-heart-pop 1.15s linear forwards;
-  }
-  /* Smaller on desktop — mobile size is thumb-sized, desktop needs restraint */
+  .dt-heart--pop { animation: dt-heart-pop 1.15s linear forwards; }
   @media (hover: hover) and (pointer: fine) {
     .dt-heart { width: clamp(50px, 7vmin, 75px); height: clamp(50px, 7vmin, 75px); }
   }
@@ -513,9 +462,9 @@ function createHls() {
   hls = new Hls({
     enableWorker: true,
     lowLatencyMode: false,
-    liveSyncDuration: 15,          // stay 15s behind live — stable buffer for radio
-    liveMaxLatencyDuration: 86400, // never auto-jump; drift handled only on empty-buffer resume
-    maxLiveSyncPlaybackRate: 1,    // never speed up to chase live — prevents pitch shift
+    liveSyncDuration: 15,
+    liveMaxLatencyDuration: 86400,
+    maxLiveSyncPlaybackRate: 1,
     maxBufferLength: 30,
     backBufferLength: 30,
     nudgeMaxRetry: 0,
@@ -546,11 +495,8 @@ const player = new Plyr(video, {
   tooltips: { controls: false, seek: false },
   fullscreen: { enabled: false },
 });
-// Keep now-playing visible at all times — song info is context, not a control.
 
-// On resume from a long pause the buffered range has expired — seek to live.
-// Only jump when the buffer is genuinely empty at currentTime, not just because
-// we drifted a few seconds from the target sync position.
+
 player.on('play', () => {
   if (hadUserGesture) unmute();
   if (!hls || hls.liveSyncPosition == null) return;
@@ -576,8 +522,6 @@ function clearStall() { clearTimeout(stallTimer); clearTimeout(reloadTimer); sta
 video.addEventListener('waiting', () => {
   if (stallTimer) return;
   stallTimer = setTimeout(() => {
-    // Don't seek — just reload segments from current position to avoid audio cuts.
-    // The play-resume handler handles the empty-buffer case (long pause) separately.
     reloadTimer = setTimeout(() => { clearStall(); hls.stopLoad(); hls.startLoad(-1); }, 6000);
   }, 7000);
 });
@@ -633,11 +577,10 @@ function updateListenerCount(count) {
 }
 listenerCountEl.addEventListener('animationend', () => { listenerCountEl.classList.remove('bump'); });
 
-const bgArt     = document.getElementById('bg-art');
-const bgGlow    = document.getElementById('bg-color-glow');
-const artCard   = document.getElementById('art-card');
-const fac       = window.FastAverageColor ? new window.FastAverageColor() : null;
-
+const bgArt   = document.getElementById('bg-art');
+const bgGlow  = document.getElementById('bg-color-glow');
+const artCard = document.getElementById('art-card');
+const fac     = window.FastAverageColor ? new window.FastAverageColor() : null;
 let lastVideoId = '';
 
 function whenReady(img) {
@@ -648,31 +591,19 @@ function whenReady(img) {
 async function updateArtwork(videoId) {
   if (!videoId || videoId === lastVideoId) return;
   lastVideoId = videoId;
-
   const thumbLo = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   const thumbHi = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
-
-  // Fade both out, then swap src while invisible
   bgArt.style.opacity = '0';
   artCard.style.opacity = '0';
   artCard.style.boxShadow = '';
   await new Promise(res => setTimeout(res, 350));
-
-  bgArt.src = thumbLo;                // blurred — hq is plenty
+  bgArt.src = thumbLo;
   artCard.onerror = () => { artCard.onerror = null; artCard.src = thumbLo; };
-  artCard.src = thumbHi;              // try high-res, fall back on 404
-
-  // Fade each in independently once decoded — card stays black until ready
+  artCard.src = thumbHi;
   whenReady(bgArt).then(() => { bgArt.style.opacity = '1'; });
   whenReady(artCard).then(async () => {
-    // YouTube serves a 120×90 placeholder instead of 404 for missing maxresdefault
-    if (artCard.naturalWidth <= 120) {
-      artCard.src = thumbLo;
-      await whenReady(artCard);
-    }
+    if (artCard.naturalWidth <= 120) { artCard.src = thumbLo; await whenReady(artCard); }
     artCard.style.opacity = '1';
-
-    // Best-effort color extraction — fails silently on CORS block
     if (fac) {
       fac.getColorAsync(artCard, { algorithm: 'dominant', silent: true })
         .then(color => {
@@ -689,7 +620,6 @@ async function updateArtwork(videoId) {
 let lastTitle = '';
 async function applyNowPlaying(d) {
   if (!d.title || d.title === lastTitle) return;
-
   npEl.classList.add('fade');
   updateArtwork(d.video_id);
   await new Promise(res => setTimeout(res, 400));
@@ -745,41 +675,32 @@ EMOJIS.forEach(e => {
 const MAX_FLOATS = 20;
 
 function spawnReaction(emojiObj) {
-  if (rxStage.children.length >= MAX_FLOATS) {
-    rxStage.firstElementChild?.remove();
-  }
-
+  if (rxStage.children.length >= MAX_FLOATS) rxStage.firstElementChild?.remove();
   const x   = (40 + Math.random() * 20).toFixed(1) + '%';
   const dur = (4.5 + Math.random() * 1.5).toFixed(2) + 's';
   const wob = (1.0 + Math.random() * 0.7).toFixed(2) + 's';
   const xl  = -(6  + Math.random() * 14).toFixed(1) + 'px';
   const xr  =  (6  + Math.random() * 14).toFixed(1) + 'px';
-
   const wrap = document.createElement('div');
   wrap.className = 'rx-wrap';
   wrap.style.left = x;
-  wrap.style.setProperty('--dur',    dur);
+  wrap.style.setProperty('--dur', dur);
   wrap.style.setProperty('--wobble', wob);
-
   const drift = document.createElement('div');
   drift.className = 'rx-drift';
   drift.style.setProperty('--xl', xl);
   drift.style.setProperty('--xr', xr);
-
   const em = document.createElement('span');
   em.className = 'rx-em';
   em.innerHTML = `<img src="${RX_CDN}/${emojiObj.path}" alt="${emojiObj.alt}" draggable="false">`;
-
   drift.appendChild(em);
   wrap.appendChild(drift);
   rxStage.appendChild(wrap);
-
   setTimeout(() => wrap.remove(), parseFloat(dur) * 1000 + 100);
 }
 
 let reportedVideoId = '';
 let reportModalPushed = false;
-
 const reportBtn    = document.getElementById('report-btn');
 const reportModal  = document.getElementById('report-modal');
 const reportCancel = document.getElementById('report-cancel');
@@ -792,7 +713,6 @@ function trapFocus(e) {
   if (e.shiftKey) { if (document.activeElement === first) { e.preventDefault(); last.focus(); } }
   else            { if (document.activeElement === last)  { e.preventDefault(); first.focus(); } }
 }
-
 function openModal() {
   reportModal.hidden = false;
   reportModal.querySelector('.report-reason').focus();
@@ -800,23 +720,14 @@ function openModal() {
   history.pushState({ modal: 'report' }, '');
   reportModalPushed = true;
 }
-
 function hideConfirm(fromPopstate = false) {
   reportModal.hidden = true;
   document.removeEventListener('keydown', trapFocus);
   reportBtn.focus();
-  if (reportModalPushed && !fromPopstate) {
-    reportModalPushed = false;
-    history.back();
-  } else {
-    reportModalPushed = false;
-  }
+  if (reportModalPushed && !fromPopstate) { reportModalPushed = false; history.back(); }
+  else { reportModalPushed = false; }
 }
-
-window.addEventListener('popstate', () => {
-  if (reportModalPushed) hideConfirm(true);
-});
-
+window.addEventListener('popstate', () => { if (reportModalPushed) hideConfirm(true); });
 reportBtn.addEventListener('click', openModal);
 reportModal.addEventListener('click', e => { if (e.target === reportModal) hideConfirm(); });
 reportCancel.addEventListener('click', hideConfirm);
@@ -824,16 +735,12 @@ reportCancel.addEventListener('click', hideConfirm);
 document.getElementById('report-reasons').addEventListener('click', e => {
   const btn = e.target.closest('.report-reason');
   if (!btn) return;
-
   const videoId = npLink.href.includes('youtube')
-    ? new URL(npLink.href).searchParams.get('v')
-    : '';
+    ? new URL(npLink.href).searchParams.get('v') : '';
   if (!videoId || videoId === reportedVideoId) { hideConfirm(); return; }
-
   hideConfirm();
   reportedVideoId = videoId;
   reportBtn.classList.add('reported');
-
   fetch('/report', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -843,9 +750,7 @@ document.getElementById('report-reasons').addEventListener('click', e => {
 
 let RX_FP = '';
 if (typeof FingerprintJS !== 'undefined') {
-  FingerprintJS.load()
-    .then(fp => fp.get())
-    .then(result => { RX_FP = result.visitorId; });
+  FingerprintJS.load().then(fp => fp.get()).then(r => { RX_FP = r.visitorId; });
 }
 
 let rxCooldown = false;
@@ -854,13 +759,10 @@ tray.addEventListener('click', e => {
   if (!btn || rxCooldown) return;
   rxCooldown = true;
   setTimeout(() => { rxCooldown = false; }, 400);
-
   const emojiObj = EMOJIS.find(em => em.key === btn.dataset.key);
   if (!emojiObj) return;
-
   btn.classList.add('fired');
   setTimeout(() => btn.classList.remove('fired'), 280);
-
   fetch('/react', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -868,41 +770,32 @@ tray.addEventListener('click', e => {
   }).catch(() => {});
 });
 
-// ── Stream heart: floats up from bottom, center band (independent from local heart) ──
 function spawnStreamHeart() {
   if (rxStage.children.length >= MAX_FLOATS) rxStage.firstElementChild?.remove();
-
   const x   = (40 + Math.random() * 20).toFixed(1) + '%';
   const dur = (4.5 + Math.random() * 1.5).toFixed(2) + 's';
   const wob = (1.0 + Math.random() * 0.7).toFixed(2) + 's';
   const xl  = -(6  + Math.random() * 14).toFixed(1) + 'px';
   const xr  =  (6  + Math.random() * 14).toFixed(1) + 'px';
-
   const wrap = document.createElement('div');
   wrap.className = 'rx-wrap';
   wrap.style.left = x;
-  wrap.style.setProperty('--dur',    dur);
+  wrap.style.setProperty('--dur', dur);
   wrap.style.setProperty('--wobble', wob);
-
   const drift = document.createElement('div');
   drift.className = 'rx-drift';
   drift.style.setProperty('--xl', xl);
   drift.style.setProperty('--xr', xr);
-
   const em = document.createElement('span');
   em.className = 'rx-em';
   em.innerHTML = `<img src="${RX_CDN}/${EMOJIS.find(e => e.key === 'heart').path}" alt="❤️" draggable="false">`;
-
   drift.appendChild(em);
   wrap.appendChild(drift);
   rxStage.appendChild(wrap);
   setTimeout(() => wrap.remove(), parseFloat(dur) * 1000 + 100);
 }
 
-// ── Double-tap to heart (local, Instagram-style) ──
 const heartObj = EMOJIS.find(e => e.key === 'heart');
-let dtLastTime     = 0;
-let dtTimer        = null;
 let dtSuppressEcho = false;
 
 function spawnLocalHeart(x, y) {
@@ -914,8 +807,7 @@ function spawnLocalHeart(x, y) {
   document.body.appendChild(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('dt-heart--pop')));
   setTimeout(() => el.remove(), 1250);
-
-  dtSuppressEcho = true; // eat our own SSE echo
+  dtSuppressEcho = true;
   fetch('/react', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -923,74 +815,49 @@ function spawnLocalHeart(x, y) {
   }).catch(() => {});
 }
 
-document.addEventListener('touchend', e => {
-  // Skip interactive elements — buttons, links, the bottom bar, nav, modals
-  if (e.target.closest('button, a, input, select, textarea, #reactions-tray, #now-playing, #nav, #report-modal, #unmute-prompt, #buffer-loader')) return;
-  const now   = Date.now();
-  const touch = e.changedTouches[0];
-  if (now - dtLastTime < 300) {
-    // Double-tap: cancel the pending play/pause and show heart
-    clearTimeout(dtTimer);
-    dtTimer = null;
-    e.preventDefault();
-    spawnLocalHeart(touch.clientX, touch.clientY);
-    dtLastTime = 0;
-  } else {
-    dtLastTime = now;
-    // Single tap: fire play/pause after 300ms if no second tap arrives
-    dtTimer = setTimeout(() => {
-      dtTimer = null;
-      player.togglePlay();
-    }, 300);
-  }
-}, { passive: false });
-
-// ── Desktop: double-click = heart, single-click = play/pause ──
-if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-  const SKIP = 'button, a, input, select, textarea, #reactions-tray, #now-playing, #nav, #report-modal, #unmute-prompt, #buffer-loader';
-  let desktopClickTimer = null;
-
-  document.addEventListener('click', e => {
-    if (e.target.closest(SKIP)) return;
-    clearTimeout(desktopClickTimer);
-    desktopClickTimer = setTimeout(() => { desktopClickTimer = null; player.togglePlay(); }, 300);
+const SKIP_TAP = 'button, a, input, select, textarea, #reactions-tray, #now-playing, #nav, #report-modal, #unmute-prompt, #buffer-loader';
+import('https://esm.sh/tinygesture@3').then(({ default: TinyGesture }) => {
+  const DBL_MS = 300;
+  const gesture = new TinyGesture(document.body, { tapMaxDistance: 10, doubleTapTime: DBL_MS });
+  let tapTimer = null;
+  gesture.on('tap', e => {
+    if (e.target.closest(SKIP_TAP)) return;
+    if (unmutePrompt.style.display !== 'none' && unmutePrompt.style.display !== '') { unmute(); return; }
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => { tapTimer = null; player.togglePlay(); }, DBL_MS + 20);
   });
-
-  document.addEventListener('dblclick', e => {
-    if (e.target.closest(SKIP)) return;
-    clearTimeout(desktopClickTimer);
-    desktopClickTimer = null;
-    spawnLocalHeart(e.clientX, e.clientY);
+  gesture.on('doubletap', e => {
+    if (e.target.closest(SKIP_TAP)) return;
+    clearTimeout(tapTimer); tapTimer = null;
+    const t = e.changedTouches ? e.changedTouches[0] : e;
+    spawnLocalHeart(t.clientX, t.clientY);
   });
-}
+});
 
-// ── Client-side reaction throttle ──
-// Even with 100 spamming clients, each browser only renders at a sane visual rate.
-// makeThrottle returns a function that returns true at most once per minGapMs.
 function makeThrottle(minGapMs) {
   let last = 0;
   return () => { const now = Date.now(); if (now - last < minGapMs) return false; last = now; return true; };
 }
-const canShowHeart    = makeThrottle(300); // ≤ ~3 stream hearts/s
-const canShowReaction = makeThrottle(180); // ≤ ~5 other emoji/s
+const canShowHeart    = makeThrottle(300);
+const canShowReaction = makeThrottle(180);
 
 let sseRetryDelay = 1000;
 function connectSSE() {
   const es = new EventSource('/events');
-  es.addEventListener('now-playing', (e) => { applyNowPlaying(JSON.parse(e.data)); });
-  es.addEventListener('listeners', (e) => { updateListenerCount(JSON.parse(e.data).count); });
-  es.addEventListener('reaction', (e) => {
+  es.addEventListener('now-playing', e => { applyNowPlaying(JSON.parse(e.data)); });
+  es.addEventListener('listeners',   e => { updateListenerCount(JSON.parse(e.data).count); });
+  es.addEventListener('reaction', e => {
     const { emoji } = JSON.parse(e.data);
     const emojiObj = EMOJIS.find(em => em.alt === emoji);
     if (!emojiObj) return;
     if (emojiObj.key === 'heart') {
-      if (dtSuppressEcho) { dtSuppressEcho = false; return; } // skip our own echo
+      if (dtSuppressEcho) { dtSuppressEcho = false; return; }
       if (canShowHeart()) spawnStreamHeart();
     } else {
       if (canShowReaction()) spawnReaction(emojiObj);
     }
   });
-  es.onopen = () => { sseRetryDelay = 1000; };
+  es.onopen  = () => { sseRetryDelay = 1000; };
   es.onerror = () => {
     es.close();
     setTimeout(connectSSE, Math.min(sseRetryDelay, 30000));
