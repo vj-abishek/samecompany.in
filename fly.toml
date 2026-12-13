@@ -5,7 +5,7 @@ primary_region = "sin"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "1gb"
+  memory = "512mb"
 
 [http_service]
   internal_port = 80
