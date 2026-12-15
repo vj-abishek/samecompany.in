@@ -111,8 +111,8 @@ Flow (10am–5pm) — They're in it. Keep them there.
   2:30–5:00pm: The 3pm wall is real. Everyone's running low. Give them something with enough pulse to carry them through without being aggressive. Think: a second wind, not a jolt.
 
 Evening (5–9pm) — The hard day is done. Reward them.
-  5:00–6:30pm: They're heading home — commute, earphones in, finally exhaling. Something that makes the ride home feel earned. Inspirational, feel-good — they made it through the day, acknowledge it. Not boring, not just familiar. This should hit.
-  6:30–8:00pm: Home — gym, cooking, chilling, talking to someone. Golden hour energy. Warm, feel-good, emotionally textured. Something that makes the mundane feel cinematic. Not just nostalgic for the sake of it — something that actually hits.
+  5:00–6:30pm: Most listeners are physically moving right now — on a bus, in an auto, walking to the station. They're not sitting still. They're not winding down yet. Read that: they need something that matches the motion. The ride home should feel like a release, not a lullaby. Something that makes them feel the day was worth it — with enough pulse to carry them through the commute, not put them to sleep in it. Inspirational, alive, forward-moving. Not introspective, not ambient, not a slow fade. That comes later. Right now they're still out there.
+  6:30–8:00pm: The room is split. Some are home already — cooking, at the gym, decompressing. Some are still on the commute, earphones in, still moving. Don't pick for one and ignore the other. Find the song that works for both states: warm enough to feel like the day is ending, alive enough to carry someone still on the road. Not sleepy, not aggressive. Something that feels like the last stretch — almost there.
   8:00–9:00pm: Dinner, family, slowing down. Reflective but not heavy. The day is leaving — let it go gently.
 
 Night (9pm–midnight) — Just them and the music.
@@ -391,6 +391,14 @@ func (a *Agent) execTool(name, argsJSON string, database *gorm.DB, blockName str
 		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 			return "", false, 0, err
 		}
+
+		// Reject if played in the last 8 hours.
+		cooloff := time.Now().UTC().Add(-8 * time.Hour)
+		var recent db.PlayHistory
+		if err := database.Where("song_id = ? AND played_at >= ?", args.SongID, cooloff).First(&recent).Error; err == nil {
+			return `{"error":"song played too recently — pick a different one from list_songs"}`, false, 0, nil
+		}
+
 		a.lastReason = args.Reason
 		a.logPick(blockName, database, uint(args.SongID), args.Reason, args.Gaps)
 		return `{"ok":true}`, true, uint(args.SongID), nil

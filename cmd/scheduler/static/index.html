@@ -565,6 +565,7 @@ let currentCount = 0;
 function updateListenerCount(count) {
   const increased = count > currentCount;
   currentCount = count;
+  updatePipCount(count);
   if (count < 2) { listenerCountEl.style.display = 'none'; return; }
   listenerNumEl.textContent = String(count);
   listenerCountEl.style.display = 'flex';
@@ -649,6 +650,7 @@ async function applyNowPlaying(d) {
 
   npEl.classList.remove('fade');
   updateMediaSession(d);
+  updatePipContent();
 }
 
 const RX_CDN = 'https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@main/assets';
@@ -855,6 +857,7 @@ function connectSSE() {
     } else {
       if (canShowReaction()) spawnReaction(emojiObj);
     }
+    spawnPipReaction(emoji);
   });
   es.onopen  = () => { sseRetryDelay = 1000; };
   es.onerror = () => {
@@ -864,6 +867,182 @@ function connectSSE() {
   };
 }
 connectSSE();
+
+// ── Document Picture-in-Picture ──
+let pipWin = null;
+
+function pipPlayIcon() {
+  return video.paused
+    ? `<svg viewBox="0 0 18 18" fill="white" width="18" height="18"><path d="M15.562 12.206L6.312 17.869a.512.512 0 01-.762-.443V5.574a.512.512 0 01.762-.443l9.25 5.663c.244.149.244.513 0 .662z"/></svg>`
+    : `<svg viewBox="0 0 18 18" fill="white" width="18" height="18"><rect x="4" y="3" width="4" height="12" rx="1"/><rect x="10" y="3" width="4" height="12" rx="1"/></svg>`;
+}
+function pipMuteIcon() {
+  return video.muted
+    ? `<svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="white" stroke-width="1.5" stroke-linecap="round"><path fill="white" stroke="none" d="M2 7h3l4-3.5v11L5 11H2V7z"/><path d="M14 7l-4 4m0-4l4 4"/></svg>`
+    : `<svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="white" stroke-width="1.5" stroke-linecap="round"><path fill="white" stroke="none" d="M2 7h3l4-3.5v11L5 11H2V7z"/><path d="M12 6a4 4 0 010 6"/><path d="M14.5 4a7 7 0 010 10"/></svg>`;
+}
+function updatePipPlay() {
+  if (!pipWin) return;
+  const b = pipWin.document.getElementById('pip-play'); if (b) b.innerHTML = pipPlayIcon();
+}
+function updatePipMute() {
+  if (!pipWin) return;
+  const b = pipWin.document.getElementById('pip-mute'); if (b) b.innerHTML = pipMuteIcon();
+}
+function updatePipContent() {
+  if (!pipWin) return;
+  const d = pipWin.document;
+  const artSrc = artCard.src || '';
+  const bg = d.getElementById('bg-art'); if (bg) bg.src = artSrc;
+  const t  = d.getElementById('np-title');  if (t)  t.textContent = npTitle.textContent;
+  const ar = d.getElementById('np-artist'); if (ar) ar.textContent = npArtist.textContent;
+  const sn = d.getElementById('show-name'); if (sn) sn.textContent = showNameEl.textContent;
+  const sep = d.getElementById('np-sep');   if (sep) sep.style.display = npArtist.textContent ? '' : 'none';
+}
+function updatePipCount(n) {
+  if (!pipWin) return;
+  const d = pipWin.document;
+  const lc = d.getElementById('listener-count');
+  const ln = d.getElementById('listener-num');
+  if (!lc || !ln) return;
+  if (n >= 2) { lc.style.display = 'flex'; ln.textContent = n; }
+  else lc.style.display = 'none';
+}
+function spawnPipReaction(alt) {
+  if (!pipWin) return;
+  const stage = pipWin.document.getElementById('reaction-stage');
+  if (!stage) return;
+  const eo = EMOJIS.find(e => e.alt === alt); if (!eo) return;
+  const x   = (40 + Math.random() * 20).toFixed(1) + '%';
+  const dur = (4.5 + Math.random() * 1.5).toFixed(2) + 's';
+  const wob = (1.0 + Math.random() * 0.7).toFixed(2) + 's';
+  const xl  = -(6  + Math.random() * 14).toFixed(1) + 'px';
+  const xr  =  (6  + Math.random() * 14).toFixed(1) + 'px';
+  const wrap = pipWin.document.createElement('div'); wrap.className = 'rx-wrap';
+  wrap.style.left = x; wrap.style.setProperty('--dur', dur); wrap.style.setProperty('--wobble', wob);
+  const drift = pipWin.document.createElement('div'); drift.className = 'rx-drift';
+  drift.style.setProperty('--xl', xl); drift.style.setProperty('--xr', xr);
+  const em = pipWin.document.createElement('span'); em.className = 'rx-em';
+  em.innerHTML = `<img src="${RX_CDN}/${eo.path}" alt="${alt}" draggable="false">`;
+  drift.appendChild(em); wrap.appendChild(drift); stage.appendChild(wrap);
+  setTimeout(() => wrap.remove(), parseFloat(dur) * 1000 + 100);
+}
+async function openPiP() {
+  if (pipWin) return;
+  if (!window.documentPictureInPicture) {
+    if (document.pictureInPictureEnabled && video.readyState >= 1)
+      video.requestPictureInPicture().catch(() => {});
+    return;
+  }
+  try { pipWin = await window.documentPictureInPicture.requestWindow({ width: 300, height: 300 }); }
+  catch { return; }
+  pipWin.addEventListener('pagehide', () => { cleanupPipListeners(); pipWin = null; });
+
+  const d = pipWin.document;
+  // Reuse the main page stylesheet — only add overrides on top
+  d.head.innerHTML = `
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=JetBrains+Mono:wght@400&display=swap">
+    <style>${document.querySelector('style').textContent}</style>
+    <style>
+      :root { --plyr-h: 44px; }
+      /* hide things not needed in pip */
+      #art-stage, #buffer-loader, #unmute-prompt, #report-modal,
+      #bg-vignette, #bg-color-glow, .np-yt-icon, #report-wrap, #np-reason { display: none !important; }
+      /* show bg-art immediately, no fade */
+      #bg-art { opacity: 1 !important; transition: none !important; }
+      #listener-count { display: none; }
+      /* scale down for small window */
+      #nav .wordmark { font-size: 0.8rem; }
+      #live-badge, #listener-count { font-size: 0.55rem; }
+      #reactions-tray { bottom: calc(var(--plyr-h) + 2.5rem); }
+      #now-playing {
+        padding: 0.5rem 0.75rem 0.4rem;
+        background: linear-gradient(to bottom, transparent, rgba(0,0,0,0.6));
+        font-size: 0.55rem;
+      }
+      #now-playing .np-title { font-size: 0.6rem; }
+      /* pip controls bar — no solid black, blends with gradient */
+      #pip-controls {
+        position: fixed; bottom: 0; left: 0; right: 0; height: var(--plyr-h);
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 0 10px; z-index: 20; background: rgba(0,0,0,0.4);
+      }
+      .pip-ctrl {
+        background: none; border: none; cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+        width: 36px; height: 36px; opacity: .7; transition: opacity .15s;
+        -webkit-tap-highlight-color: transparent; color: white;
+      }
+      .pip-ctrl:hover { opacity: 1; }
+      .pip-ctrl:active { opacity: .5; }
+    </style>`;
+
+  const artSrc = artCard.src || '';
+  d.body.innerHTML = `
+    <div id="bg-layer">
+      <img id="bg-art" src="${artSrc}" alt="">
+      <div id="bg-vignette"></div>
+      <div id="bg-color-glow"></div>
+    </div>
+    <div id="nav">
+      <div id="nav-left"><span class="wordmark">Same Company</span></div>
+      <div id="nav-right">
+        <div id="live-badge"><span class="dot"></span><span>Live</span></div>
+        <div id="listener-count">
+          <svg width="12" height="8" viewBox="0 0 12 8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 0.5C3 0.5 0.8 3.8 0.8 4C0.8 4.2 3 7.5 6 7.5C9 7.5 11.2 4.2 11.2 4C11.2 3.8 9 0.5 6 0.5Z" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><circle cx="6" cy="4" r="1.5" fill="currentColor"/></svg>
+          <span id="listener-num"></span>
+        </div>
+      </div>
+    </div>
+    <div id="reaction-stage"></div>
+    <div id="reactions-tray">${EMOJIS.map(e=>`<button class="rx-btn" data-key="${e.key}"><img src="${RX_CDN}/${e.path}" alt="${e.alt}" draggable="false"></button>`).join('')}</div>
+    <div id="now-playing">
+      <div class="np-row">
+        <span class="np-label" id="show-name">${showNameEl.textContent||''}</span>
+        <a class="np-link" id="np-link" href="#" style="pointer-events:none">
+          <span class="np-title" id="np-title">${npTitle.textContent||'—'}</span>
+          <span class="np-sep" id="np-sep" style="${npArtist.textContent?'':'display:none'}">·</span>
+          <span class="np-artist" id="np-artist">${npArtist.textContent||''}</span>
+        </a>
+      </div>
+    </div>
+    <div id="pip-controls">
+      <button class="pip-ctrl" id="pip-play">${pipPlayIcon()}</button>
+      <button class="pip-ctrl" id="pip-mute">${pipMuteIcon()}</button>
+    </div>`;
+
+  if (currentCount >= 2) {
+    d.getElementById('listener-count').style.display = 'flex';
+    d.getElementById('listener-num').textContent = currentCount;
+  }
+  d.getElementById('pip-play').onclick = () => player.togglePlay();
+  d.getElementById('pip-mute').onclick = () => { video.muted = !video.muted; updatePipMute(); };
+  d.getElementById('reactions-tray').addEventListener('click', e => {
+    const btn = e.target.closest('.rx-btn');
+    if (!btn) return;
+    const eo = EMOJIS.find(em => em.key === btn.dataset.key);
+    if (!eo) return;
+    fetch('/react', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ emoji: eo.alt, fp: RX_FP }) }).catch(()=>{});
+  });
+  video.addEventListener('play',        updatePipPlay);
+  video.addEventListener('pause',       updatePipPlay);
+  video.addEventListener('volumechange', updatePipMute);
+}
+function cleanupPipListeners() {
+  video.removeEventListener('play',         updatePipPlay);
+  video.removeEventListener('pause',        updatePipPlay);
+  video.removeEventListener('volumechange', updatePipMute);
+}
+function closePiP() {
+  cleanupPipListeners();
+  if (pipWin) { pipWin.close(); pipWin = null; }
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(()=>{});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) openPiP(); else closePiP();
+});
 </script>
 </body>
 </html>
