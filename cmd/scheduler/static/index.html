@@ -934,7 +934,7 @@ async function openPiP() {
       video.requestPictureInPicture().catch(() => {});
     return;
   }
-  try { pipWin = await window.documentPictureInPicture.requestWindow({ width: 300, height: 300 }); }
+  try { pipWin = await window.documentPictureInPicture.requestWindow({ width: 280, height: 205 }); }
   catch { return; }
   pipWin.addEventListener('pagehide', () => { cleanupPipListeners(); pipWin = null; });
 
@@ -957,6 +957,8 @@ async function openPiP() {
       #nav .wordmark { font-size: 0.8rem; }
       #live-badge, #listener-count { font-size: 0.55rem; }
       #reactions-tray { bottom: calc(var(--plyr-h) + 2.5rem); }
+      .rx-btn { padding: 2px 3px; }
+      .rx-btn img { width: 1.1rem; height: 1.1rem; }
       #now-playing {
         padding: 0.5rem 0.75rem 0.4rem;
         background: linear-gradient(to bottom, transparent, rgba(0,0,0,0.6));
