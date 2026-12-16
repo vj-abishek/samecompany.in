@@ -11,13 +11,13 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=DM+Mono:ital,wght@0,400;0,500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/plyr@3.7.8/dist/plyr.css">
 
 <style>
   :root {
-    --font-display: 'Space Grotesk', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', 'Courier New', monospace;
+    --font-display: 'Instrument Serif', Georgia, serif;
+    --font-mono: 'DM Mono', 'Courier New', monospace;
     --live-red: #e00;
     --plyr-h: 52px;
     --plyr-color-main: #e00;
@@ -56,6 +56,7 @@
   #nav .wordmark {
     font-family: var(--font-display);
     font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.02em;
+    font-style: italic;
     white-space: nowrap;
   }
   #nav .tagline {
@@ -120,7 +121,8 @@
   #now-playing .np-link:not([href="#"]):hover .np-artist { color: rgba(255,255,255,0.6); }
   #now-playing .np-title {
     color: rgba(255,255,255,0.9);
-    font-size: 0.7rem;
+    font-size: 0.72rem;
+    text-transform: none;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     transition: color 0.15s;
   }
@@ -158,6 +160,7 @@
     background: rgba(0,0,0,0.88);
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 16px;
     padding: 1.5rem 2rem;
     display: flex; flex-direction: column; align-items: center; gap: 1.25rem;
     min-width: 240px;
@@ -207,7 +210,12 @@
   @media (max-width: 600px) {
     #nav .tagline { display: none; }
     #np-reason { -webkit-line-clamp: 1; }
-    #now-playing { padding: 0.5rem 0.75rem; }
+    #now-playing { padding: 1rem 0.75rem 0.5rem; }
+  }
+  @media (min-width: 768px) {
+    #nav { padding: 1.25rem 3rem; }
+    #now-playing { padding: 2rem 3rem 0.75rem; }
+    #art-stage { padding: 100px 4rem 200px; }
   }
 
   #unmute-prompt {
@@ -215,6 +223,7 @@
     top: 50%; left: 50%; transform: translate(-50%,-50%);
     background: rgba(0,0,0,0.85); color: rgba(255,255,255,0.85);
     padding: 0.75rem 1.5rem;
+    border-radius: 10px;
     font-family: var(--font-mono); font-size: 0.6875rem;
     letter-spacing: 0.1em; text-transform: uppercase;
     cursor: pointer; z-index: 30;
@@ -242,14 +251,16 @@
   /* ── Centered artwork card ── */
   #art-stage {
     position: fixed; inset: 0; z-index: 1;
-    display: flex; align-items: center; justify-content: center;
-    padding: 80px 2rem 200px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 1.5rem;
+    padding: 80px 2rem 180px;
     pointer-events: none;
   }
   #art-card {
     display: block;
-    width: min(500px, 80vw, 56vh);
+    width: min(440px, 80vw, 52vh);
     aspect-ratio: 1; object-fit: cover;
+    border-radius: 12px;
     box-shadow: 0 24px 80px rgba(0,0,0,0.65), 0 6px 20px rgba(0,0,0,0.5);
     opacity: 0; transition: opacity 0.7s ease; will-change: opacity;
   }
@@ -270,14 +281,12 @@
     pointer-events: none; z-index: 12; overflow: hidden;
   }
   #reactions-tray {
-    position: fixed;
-    bottom: calc(var(--plyr-h) + 4.5rem);
-    left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 0;
     background: rgba(10,10,10,0.75);
     border: 1px solid rgba(255,255,255,0.08);
-    padding: 3px 6px;
-    z-index: 15;
+    border-radius: 999px;
+    padding: 3px 8px;
+    pointer-events: auto;
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   }
   .rx-btn {
@@ -367,6 +376,7 @@
 
 <div id="art-stage">
   <img id="art-card" alt="Now playing">
+  <div id="reactions-tray"></div>
 </div>
 
 <div id="nav">
@@ -419,8 +429,6 @@
 </div>
 
 <div id="unmute-prompt">Tap to unmute</div>
-
-<div id="reactions-tray"></div>
 
 <div id="report-modal" hidden role="dialog" aria-modal="true" aria-labelledby="report-modal-msg">
   <div id="report-modal-box">
@@ -956,7 +964,7 @@ async function openPiP() {
       /* scale down for small window */
       #nav .wordmark { font-size: 0.8rem; }
       #live-badge, #listener-count { font-size: 0.55rem; }
-      #reactions-tray { bottom: calc(var(--plyr-h) + 2.5rem); }
+      #reactions-tray { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--plyr-h) + 2.5rem); }
       .rx-btn { padding: 2px 3px; }
       .rx-btn img { width: 1.1rem; height: 1.1rem; }
       #now-playing {
