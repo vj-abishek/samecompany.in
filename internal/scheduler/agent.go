@@ -392,6 +392,12 @@ func (a *Agent) execTool(name, argsJSON string, database *gorm.DB, blockName str
 			return "", false, 0, err
 		}
 
+		// Reject if this is the currently playing song (not yet in play_histories).
+		var state db.StreamState
+		if database.First(&state, 1).Error == nil && state.CurrentSongID == uint(args.SongID) {
+			return `{"error":"that song is currently playing — pick a different one from list_songs"}`, false, 0, nil
+		}
+
 		// Reject if played in the last 8 hours.
 		cooloff := time.Now().UTC().Add(-8 * time.Hour)
 		var recent db.PlayHistory
@@ -560,17 +566,32 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 	// Exclude songs played in the last 8 hours — hard cooldown enforced here, not just in prompt.
 	cooldownCutoff := time.Now().UTC().Add(-8 * time.Hour).Format("2006-01-02T15:04:05Z")
 
-	// 40 random eligible songs — play_count and last_played are on each row so the
-	// agent can still reason about popularity, but we don't pre-select top songs every
-	// pick (that caused the same hits to dominate every session).
+	// Also exclude the currently playing song — it won't be in play_histories yet.
+	var currentSongID uint
+	var state db.StreamState
+	if database.First(&state, 1).Error == nil {
+		currentSongID = state.CurrentSongID
+	}
+
+	// Fetch 80 random eligible songs, then apply a 2-per-artist cap before returning
+	// ~40 to the agent. Without the cap, artists with many songs (Anirudh: 26,
+	// Harris: 22, Rahman: 21) dominate every list and cause artist repeat violations.
+	q := base().Where("(ph.last_played IS NULL OR ph.last_played < ?)", cooldownCutoff)
+	if currentSongID != 0 {
+		q = q.Where("block_songs.song_id != ?", currentSongID)
+	}
 	var all []row
-	if err := base().
-		Where("(ph.last_played IS NULL OR ph.last_played < ?)", cooldownCutoff).
-		Order("RANDOM()").Limit(40).Scan(&all).Error; err != nil {
+	if err := q.Order("RANDOM()").Limit(80).Scan(&all).Error; err != nil {
 		return "", err
 	}
-	entries := make([]entry, 0, len(all))
+
+	artistCount := map[string]int{}
+	entries := make([]entry, 0, 40)
 	for _, r := range all {
+		if artistCount[r.Artist] >= 2 {
+			continue
+		}
+		artistCount[r.Artist]++
 		e := entry{ID: r.SongID, Title: r.Title, Artist: r.Artist, PlayCount: r.PlayCount}
 		if blockName == "" {
 			e.Block = r.BlockName
@@ -579,6 +600,9 @@ func songsJSON(database *gorm.DB, blockName string) (string, error) {
 			e.LastPlayed = relativeTime(*r.LastPlayed)
 		}
 		entries = append(entries, e)
+		if len(entries) == 40 {
+			break
+		}
 	}
 	b, _ := json.Marshal(entries)
 	return string(b), nil
