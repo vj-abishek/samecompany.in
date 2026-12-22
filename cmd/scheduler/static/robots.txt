@@ -1,0 +1,47 @@
+User-agent: *
+Disallow: /events
+Disallow: /react
+Disallow: /report
+Disallow: /now-playing.json
+Disallow: /config.js
+
+# ChatGPT search (controls inclusion in ChatGPT answers)
+User-agent: OAI-SearchBot
+Allow: /
+
+# OpenAI training
+User-agent: GPTBot
+Allow: /
+
+# Perplexity
+User-agent: PerplexityBot
+Allow: /
+
+# Claude search indexing
+User-agent: Claude-SearchBot
+Allow: /
+
+# Anthropic training
+User-agent: ClaudeBot
+Allow: /
+
+# Meta AI search
+User-agent: meta-webindexer
+Allow: /
+
+# Meta AI indexing
+User-agent: meta-externalagent
+Allow: /
+
+# Bing / Microsoft Copilot
+User-agent: bingbot
+Allow: /
+
+# Google / AI Overviews / Gemini grounding
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+Sitemap: https://play.samecompany.in/sitemap.xml
