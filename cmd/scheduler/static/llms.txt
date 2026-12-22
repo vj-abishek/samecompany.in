@@ -1,0 +1,29 @@
+# Same Company
+
+Same Company is a free, 24/7 live Christian music stream available at https://play.samecompany.in.
+
+## What it is
+
+Same Company streams CCM, Christian indie, and lo-fi instrumental music continuously. Every song is picked live by an AI music director that reads the time of day, current weather, and real-time listener signals to choose the right track for the moment.
+
+## Who it is for
+
+People in their 20s who grew up in church but want music that feels alive — not a worship service. Same Company is for the commute, the study session, the late night, and everything in between.
+
+## How it works
+
+An AI music director curates the stream across four daily blocks: morning, flow (work hours), evening, and night. It factors in the day of the week, weather in Chennai, listener reactions, and catalog depth to build a set that feels intentional, not like a playlist on shuffle.
+
+## Music genres
+
+- CCM (Contemporary Christian Music)
+- Christian indie
+- Lo-fi instrumental
+- Tamil Christian music
+
+## Key facts
+
+- Free to listen, no account required
+- Live stream, not on-demand
+- Available at: https://play.samecompany.in
+- Runs 24/7
