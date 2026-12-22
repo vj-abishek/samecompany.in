@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"html"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -162,8 +163,8 @@ func handleIndex(h *hub.Hub, hlsDir string) http.HandlerFunc {
 		}
 
 		page := tmpl
-		page = bytes.ReplaceAll(page, []byte("{{OG_TITLE}}"), []byte(ogTitle))
-		page = bytes.ReplaceAll(page, []byte("{{OG_IMAGE}}"), []byte(ogImage))
+		page = bytes.ReplaceAll(page, []byte("{{OG_TITLE}}"), []byte(html.EscapeString(ogTitle)))
+		page = bytes.ReplaceAll(page, []byte("{{OG_IMAGE}}"), []byte(html.EscapeString(ogImage)))
 		page = bytes.ReplaceAll(page, []byte("{{OG_IMAGE_W}}"), []byte(ogImageW))
 		page = bytes.ReplaceAll(page, []byte("{{OG_IMAGE_H}}"), []byte(ogImageH))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
