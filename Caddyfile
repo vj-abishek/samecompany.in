@@ -34,6 +34,12 @@
 		}
 	}
 
+	handle /thumb {
+		reverse_proxy localhost:8081 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
 	handle / {
 		reverse_proxy localhost:8081 {
 			header_up X-Real-IP {remote_host}

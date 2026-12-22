@@ -710,8 +710,8 @@ function whenReady(img) {
 async function updateArtwork(videoId) {
   if (!videoId || videoId === lastVideoId) return;
   lastVideoId = videoId;
-  const thumbLo = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-  const thumbHi = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+  const thumbLo = `/thumb?id=${videoId}`;
+  const thumbHi = `/thumb?id=${videoId}`;
   bgArt.style.opacity = '0';
   artCard.style.opacity = '0';
   artCard.style.boxShadow = '';

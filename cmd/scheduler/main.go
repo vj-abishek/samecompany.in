@@ -123,6 +123,46 @@ var validEmojis = map[string]bool{
 	"❤️": true, "🔥": true, "🎵": true, "😭": true, "✨": true,
 }
 
+// handleThumb proxies YouTube thumbnails through our domain so TV browsers
+// (which often block i.ytimg.com) can load album art.
+func handleThumb() http.HandlerFunc {
+	client := &http.Client{Timeout: 5 * time.Second}
+	validID := func(id string) bool {
+		if len(id) < 5 || len(id) > 15 {
+			return false
+		}
+		for _, c := range id {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+				return false
+			}
+		}
+		return true
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if !validID(id) {
+			http.Error(w, "invalid id", http.StatusBadRequest)
+			return
+		}
+		req, err := http.NewRequestWithContext(r.Context(), "GET",
+			"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg", nil)
+		if err != nil {
+			http.Error(w, "bad request", http.StatusInternalServerError)
+			return
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; SameCompanyProxy/1.0)")
+		resp, err := client.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			http.Error(w, "upstream error", http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		io.Copy(w, resp.Body)
+	}
+}
+
 // handleIndex serves index.html with the current song injected into OG meta tags.
 // Messaging platforms scrape these server-side, so JS can't do it.
 func handleIndex(h *hub.Hub, hlsDir string) http.HandlerFunc {
@@ -510,6 +550,7 @@ func main() {
 	sseAddr := getEnv("SSE_ADDR", ":8081")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", handleIndex(h, hlsDir))
+	mux.HandleFunc("/thumb", handleThumb())
 	mux.HandleFunc("/react", handleReact(h))
 	mux.HandleFunc("/report", handleReport(h))
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
