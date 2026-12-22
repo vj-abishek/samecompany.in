@@ -502,7 +502,7 @@
   </div>
 </div>
 
-<video id="player" playsinline></video>
+<video id="player" playsinline controlsList="nofullscreen" disablePictureInPicture></video>
 
 <div id="reaction-stage"></div>
 
@@ -605,6 +605,13 @@ const player = new Plyr(video, {
   keyboard: { focused: true, global: false },
   tooltips: { controls: false, seek: false },
   fullscreen: { enabled: false },
+});
+
+// If the TV's native browser puts the video fullscreen, redirect to the whole page.
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement === video) {
+    document.exitFullscreen().then(() => document.documentElement.requestFullscreen()).catch(() => {});
+  }
 });
 
 
