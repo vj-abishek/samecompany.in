@@ -122,6 +122,43 @@ var validEmojis = map[string]bool{
 	"❤️": true, "🔥": true, "🎵": true, "😭": true, "✨": true,
 }
 
+// handleIndex serves index.html with the current song injected into OG meta tags.
+// Messaging platforms scrape these server-side, so JS can't do it.
+func handleIndex(h *hub.Hub, hlsDir string) http.HandlerFunc {
+	staticDir := "/app/static"
+	if _, err := os.Stat(staticDir); os.IsNotExist(err) {
+		// fall back to local dev path
+		staticDir = "cmd/scheduler/static"
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		tmpl, err := os.ReadFile(filepath.Join(staticDir, "index.html"))
+		if err != nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+
+		ogTitle := "Same Company"
+		if last := h.Last(); last.Name == "now-playing" {
+			var np struct {
+				Title  string `json:"title"`
+				Artist string `json:"artist"`
+			}
+			if json.Unmarshal(last.Data, &np) == nil && np.Title != "" {
+				ogTitle = np.Title + " — Same Company"
+			}
+		}
+
+		page := bytes.ReplaceAll(tmpl, []byte("{{OG_TITLE}}"), []byte(ogTitle))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(page)
+	}
+}
+
 func handleReact(h *hub.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -458,6 +495,7 @@ func main() {
 	// 0. SSE HTTP server
 	sseAddr := getEnv("SSE_ADDR", ":8081")
 	mux := http.NewServeMux()
+	mux.HandleFunc("/", handleIndex(h, hlsDir))
 	mux.HandleFunc("/react", handleReact(h))
 	mux.HandleFunc("/report", handleReport(h))
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
