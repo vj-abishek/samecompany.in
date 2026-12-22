@@ -3,3 +3,11 @@ bin/
 *.db
 .git/
 frontend/
+.claude/
+logs/
+plans/
+scheduler
+cli
+*.csv
+*.jsonl
+*.json.tmp
