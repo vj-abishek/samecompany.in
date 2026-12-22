@@ -162,18 +162,19 @@ func (s *Scheduler) Run(ctx context.Context) error {
 
 // NextURL is called by the FFmpeg loop each time it needs a song to play.
 // It reads DB state, advances to the next song if the current one is done,
-// and returns a fresh presigned URL.
-func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
+// and returns a fresh presigned URL along with the song's duration in seconds.
+func (s *Scheduler) NextURL(ctx context.Context) (string, int, error) {
 	now := time.Now()
 
 	currentBlock, err := block.Current(s.db, now)
 	if err != nil {
-		return "", fmt.Errorf("resolve block: %w", err)
+		return "", 0, fmt.Errorf("resolve block: %w", err)
 	}
 
 	if currentBlock.IsOffHours {
 		slog.Info("queuing fallback (off-hours)", "r2_key", s.fallback)
-		return r2.PresignURL(ctx, s.presign, s.bucket, s.fallback)
+		url, err := r2.PresignURL(ctx, s.presign, s.bucket, s.fallback)
+		return url, 0, err
 	}
 
 	var state db.StreamState
@@ -247,25 +248,30 @@ func (s *Scheduler) NextURL(ctx context.Context) (string, error) {
 		case <-doneCh:
 		case <-time.After(2 * time.Second):
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return "", 0, ctx.Err()
 		}
 	}
+
+	dur := state.CurrentSong.DurationSecs
+
 	if local := s.consumePreDownload(state.CurrentSong.ID); local != "" {
 		slog.Info("using pre-downloaded file", "path", local)
-		return local, nil
+		return local, dur, nil
 	}
 
-	return r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
+	url, err := r2.PresignURL(ctx, s.presign, s.bucket, state.CurrentSong.R2Key)
+	return url, dur, err
 }
 
-func (s *Scheduler) startFreshURL(ctx context.Context, blk *db.Block, now time.Time) (string, error) {
+func (s *Scheduler) startFreshURL(ctx context.Context, blk *db.Block, now time.Time) (string, int, error) {
 	song, err := s.pickSong(blk.ID)
 	if err != nil {
 		slog.Warn("no songs in block — playing fallback", "block", blk.Name)
 		if saveErr := s.saveFallbackState(blk.ID, now); saveErr != nil {
 			slog.Error("saveFallbackState", "err", saveErr)
 		}
-		return r2.PresignURL(ctx, s.presign, s.bucket, s.fallback)
+		url, err := r2.PresignURL(ctx, s.presign, s.bucket, s.fallback)
+		return url, 0, err
 	}
 
 	dur := time.Duration(song.DurationSecs) * time.Second
@@ -274,7 +280,8 @@ func (s *Scheduler) startFreshURL(ctx context.Context, blk *db.Block, now time.T
 		slog.Error("saveState", "err", saveErr)
 	}
 	s.writeNowPlaying(*song, blk.Name, "")
-	return r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
+	url, err := r2.PresignURL(ctx, s.presign, s.bucket, song.R2Key)
+	return url, song.DurationSecs, err
 }
 
 func (s *Scheduler) tick(ctx context.Context) error {
