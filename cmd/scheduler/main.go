@@ -150,7 +150,7 @@ func handleThumb() http.HandlerFunc {
 			http.Error(w, "bad request", http.StatusInternalServerError)
 			return
 		}
-		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; SameCompanyProxy/1.0)")
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
 		resp, err := client.Do(req)
 		if err != nil || resp.StatusCode != 200 {
 			http.Error(w, "upstream error", http.StatusBadGateway)
