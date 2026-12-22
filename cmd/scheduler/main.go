@@ -142,17 +142,30 @@ func handleIndex(h *hub.Hub, hlsDir string) http.HandlerFunc {
 		}
 
 		ogTitle := "Same Company"
+		ogImage := "https://play.samecompany.in/icon-512.png"
+		ogImageW, ogImageH := "512", "512"
 		if last := h.Last(); last.Name == "now-playing" {
 			var np struct {
-				Title  string `json:"title"`
-				Artist string `json:"artist"`
+				Title   string `json:"title"`
+				Artist  string `json:"artist"`
+				VideoID string `json:"video_id"`
 			}
-			if json.Unmarshal(last.Data, &np) == nil && np.Title != "" {
-				ogTitle = np.Title + " — Same Company"
+			if json.Unmarshal(last.Data, &np) == nil {
+				if np.Title != "" {
+					ogTitle = np.Title + " — Same Company"
+				}
+				if np.VideoID != "" {
+					ogImage = "https://img.youtube.com/vi/" + np.VideoID + "/hqdefault.jpg"
+					ogImageW, ogImageH = "480", "360"
+				}
 			}
 		}
 
-		page := bytes.ReplaceAll(tmpl, []byte("{{OG_TITLE}}"), []byte(ogTitle))
+		page := tmpl
+		page = bytes.ReplaceAll(page, []byte("{{OG_TITLE}}"), []byte(ogTitle))
+		page = bytes.ReplaceAll(page, []byte("{{OG_IMAGE}}"), []byte(ogImage))
+		page = bytes.ReplaceAll(page, []byte("{{OG_IMAGE_W}}"), []byte(ogImageW))
+		page = bytes.ReplaceAll(page, []byte("{{OG_IMAGE_H}}"), []byte(ogImageH))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(page)
