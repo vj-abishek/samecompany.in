@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOGS_DIR="$SCRIPT_DIR/../logs"
 LOG_FILE="$LOGS_DIR/ingest.log"
 FAILED_JSON="$LOGS_DIR/failed.json"
-MANIFEST_R2_KEY="ingest/manifest.json"
+MANIFEST_R2_KEY="${MANIFEST_R2_KEY:-ingest/manifest.json}"
 TMP_BASE=$(mktemp -d)
 LOCAL_MANIFEST="$TMP_BASE/manifest.json"
 
