@@ -967,6 +967,37 @@ function connectSSE() {
   const es = new EventSource('/events');
   es.addEventListener('now-playing', e => { applyNowPlaying(JSON.parse(e.data)); });
   es.addEventListener('listeners',   e => { updateListenerCount(JSON.parse(e.data).count); });
+  es.addEventListener('art-ready', e => {
+    const d = JSON.parse(e.data);
+    if (d.video_id !== lastVideoId) return;
+    // Fade out, swap to enhanced R2 image, fade back in
+    bgArt.style.opacity = '0';
+    artCard.style.opacity = '0';
+    const img = new Image();
+    img.onload = () => {
+      if (d.video_id !== lastVideoId) { bgArt.style.opacity='1'; artCard.style.opacity='1'; return; }
+      bgArt.src = d.url;
+      artCard.src = d.url;
+      bgArt.style.opacity = '1';
+      artCard.style.opacity = '1';
+      // Update OS media session artwork too
+      if (navigator.mediaSession && navigator.mediaSession.metadata) {
+        navigator.mediaSession.metadata.artwork = [
+          { src: d.url, sizes: '800x800', type: 'image/jpeg' },
+        ];
+      }
+      // Update pip window if open
+      if (pipWin) {
+        const pipBg = pipWin.document.getElementById('bg-art');
+        if (pipBg) pipBg.src = d.url;
+      }
+    };
+    img.onerror = () => {
+      bgArt.style.opacity = '1';
+      artCard.style.opacity = '1';
+    };
+    img.src = d.url;
+  });
   es.addEventListener('reaction', e => {
     const { emoji } = JSON.parse(e.data);
     const emojiObj = EMOJIS.find(em => em.alt === emoji);

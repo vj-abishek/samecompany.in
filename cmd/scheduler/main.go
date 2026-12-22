@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -26,6 +27,7 @@ import (
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
+	"samecompany/internal/art"
 	"samecompany/internal/cleaner"
 	"samecompany/internal/db"
 	"samecompany/internal/hub"
@@ -124,8 +126,10 @@ var validEmojis = map[string]bool{
 }
 
 // handleThumb proxies YouTube thumbnails through our domain so TV browsers
-// (which often block i.ytimg.com) can load album art.
-func handleThumb() http.HandlerFunc {
+// (which often block i.ytimg.com) can load album art. If a Kling-enhanced
+// version exists in art_cache it redirects to R2 instead. Otherwise it
+// enqueues the video_id for background generation and proxies YouTube.
+func handleThumb(sqlDB *sql.DB, h *hub.Hub, artWorker *art.Worker, revLookup map[string]string) http.HandlerFunc {
 	client := &http.Client{Timeout: 5 * time.Second}
 	validID := func(id string) bool {
 		if len(id) < 5 || len(id) > 15 {
@@ -138,12 +142,7 @@ func handleThumb() http.HandlerFunc {
 		}
 		return true
 	}
-	return func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Query().Get("id")
-		if !validID(id) {
-			http.Error(w, "invalid id", http.StatusBadRequest)
-			return
-		}
+	proxyYouTube := func(w http.ResponseWriter, r *http.Request, id string) {
 		req, err := http.NewRequestWithContext(r.Context(), "GET",
 			"https://i.ytimg.com/vi/"+id+"/hqdefault.jpg", nil)
 		if err != nil {
@@ -162,8 +161,42 @@ func handleThumb() http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		io.Copy(w, resp.Body)
+		w.Header().Set("Cache-Control", "no-store")
+		io.Copy(w, resp.Body) //nolint:errcheck
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if !validID(id) {
+			http.Error(w, "invalid id", http.StatusBadRequest)
+			return
+		}
+
+		// Check art_cache for an enhanced version
+		if sqlDB != nil {
+			var status, artURL string
+			err := sqlDB.QueryRowContext(r.Context(),
+				`SELECT status, COALESCE(url,'') FROM art_cache WHERE video_id = ?`, id).Scan(&status, &artURL)
+			if err == nil {
+				if status == "done" && artURL != "" {
+					http.Redirect(w, r, artURL, http.StatusFound)
+					return
+				}
+				// pending/processing/failed: fall through and proxy YouTube
+			} else if artWorker != nil && h.Count() > 0 {
+				// Not in cache and listeners are live: insert and enqueue for generation
+				var title, artist string
+				if r2Key, ok := revLookup[id]; ok {
+					sqlDB.QueryRowContext(r.Context(), //nolint:errcheck
+						`SELECT title, artist FROM songs WHERE r2_key = ?`, r2Key).Scan(&title, &artist)
+				}
+				sqlDB.ExecContext(r.Context(), //nolint:errcheck
+					`INSERT OR IGNORE INTO art_cache (video_id, title, artist, status, checked_at)
+					 VALUES (?, ?, ?, 'pending', unixepoch())`, id, title, artist)
+				artWorker.Enqueue(id)
+			}
+		}
+
+		proxyYouTube(w, r, id)
 	}
 }
 
@@ -511,6 +544,17 @@ func main() {
 	}
 	sqlDB.Exec(`ALTER TABLE song_reports ADD COLUMN last_reason TEXT`) // no-op if column exists
 
+	if _, err := sqlDB.Exec(`CREATE TABLE IF NOT EXISTS art_cache (
+		video_id   TEXT PRIMARY KEY,
+		title      TEXT NOT NULL DEFAULT '',
+		artist     TEXT NOT NULL DEFAULT '',
+		status     TEXT NOT NULL DEFAULT 'pending',
+		url        TEXT NOT NULL DEFAULT '',
+		checked_at INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		log.Fatalf("create art_cache: %v", err)
+	}
+
 	startLimiterCleanup(reactionLimiter, broadcastWindow)
 	startLimiterCleanup(reactionDbLimiter, dbWriteWindow)
 	startLimiterCleanup(reportLimiter, reportWindow)
@@ -545,6 +589,21 @@ func main() {
 	sched := scheduler.New(database, s3c, bucket, fallback, hlsDir, videoLookupPath, h)
 	ffmpeg := processor.New(hlsDir)
 
+	// Build reverse video lookup: video_id → r2_key (for art title/artist lookup)
+	revVideoLookup := loadReverseVideoLookup(videoLookupPath)
+
+	// Art worker: background Kling generation, completely isolated from HLS.
+	// Art files go into the HLS bucket (the publicly accessible one).
+	// r2PublicBase already includes the "/hls" path prefix, so strip it to get the bucket root.
+	hlsPrefix := strings.TrimRight(getEnv("R2_HLS_PREFIX", "hls/"), "/")
+	artR2Base := strings.TrimSuffix(r2PublicBase, "/"+hlsPrefix)
+	var artWorker *art.Worker
+	if replicateToken := getEnv("REPLICATE_API_TOKEN", ""); replicateToken != "" {
+		artWorker = art.NewWorker(sqlDB, h, s3c, hlsBucket, artR2Base, replicateToken)
+	} else {
+		slog.Warn("REPLICATE_API_TOKEN not set — art enhancement disabled")
+	}
+
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
@@ -554,7 +613,7 @@ func main() {
 	sseAddr := getEnv("SSE_ADDR", ":8081")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", handleIndex(h, hlsDir))
-	mux.HandleFunc("/thumb", handleThumb())
+	mux.HandleFunc("/thumb", handleThumb(sqlDB, h, artWorker, revVideoLookup))
 	mux.HandleFunc("/react", handleReact(h))
 	mux.HandleFunc("/report", handleReport(h))
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
@@ -657,6 +716,16 @@ func main() {
 		}
 	}()
 
+	// 6. Art enhancement worker (Kling, fully isolated from HLS)
+	if artWorker != nil {
+		artWorker.RequeuePending(ctx)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			artWorker.Run(ctx)
+		}()
+	}
+
 	slog.Info("all processes started")
 	wg.Wait()
 	slog.Info("shutdown complete")
@@ -683,6 +752,24 @@ func newS3Client() *s3.Client {
 		o.BaseEndpoint = aws.String(endpoint)
 		o.UsePathStyle = true
 	})
+}
+
+// loadReverseVideoLookup reads video_lookup.json (r2_key → video_id) and
+// returns the inverse map (video_id → r2_key) for art title/artist lookups.
+func loadReverseVideoLookup(path string) map[string]string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return map[string]string{}
+	}
+	var fwd map[string]string
+	if err := json.Unmarshal(data, &fwd); err != nil {
+		return map[string]string{}
+	}
+	rev := make(map[string]string, len(fwd))
+	for r2Key, videoID := range fwd {
+		rev[videoID] = r2Key
+	}
+	return rev
 }
 
 func mustEnv(key string) string {
