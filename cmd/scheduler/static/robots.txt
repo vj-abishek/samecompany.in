@@ -3,7 +3,6 @@ Disallow: /events
 Disallow: /react
 Disallow: /report
 Disallow: /now-playing.json
-Disallow: /config.js
 Disallow: /thumb
 
 Sitemap: https://play.samecompany.in/sitemap.xml
