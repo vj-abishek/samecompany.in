@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"samecompany/internal/hub"
@@ -40,6 +41,39 @@ func (w *Worker) Enqueue(videoID string) {
 	select {
 	case w.queue <- videoID:
 	default:
+	}
+}
+
+// PruneOrphaned deletes art_cache rows whose R2 file no longer exists.
+// Called once at startup, same pattern as the HLS cleaner.
+func (w *Worker) PruneOrphaned(ctx context.Context) {
+	rows, err := w.db.QueryContext(ctx, `SELECT video_id FROM art_cache WHERE status='done'`)
+	if err != nil {
+		slog.Error("art: prune query", "err", err)
+		return
+	}
+	defer rows.Close()
+	var orphans []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) != nil {
+			continue
+		}
+		_, err := w.s3c.HeadObject(ctx, &s3.HeadObjectInput{
+			Bucket: aws.String(w.bucket),
+			Key:    aws.String("art/" + id + ".jpg"),
+		})
+		if err != nil {
+			orphans = append(orphans, id)
+		}
+	}
+	rows.Close()
+	for _, id := range orphans {
+		w.db.ExecContext(ctx, `DELETE FROM art_cache WHERE video_id=?`, id) //nolint:errcheck
+		slog.Info("art: pruned orphaned row", "video_id", id)
+	}
+	if len(orphans) > 0 {
+		slog.Info("art: prune complete", "orphans", len(orphans))
 	}
 }
 

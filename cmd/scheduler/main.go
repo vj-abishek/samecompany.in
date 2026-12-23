@@ -718,6 +718,7 @@ func main() {
 
 	// 6. Art enhancement worker (Kling, fully isolated from HLS)
 	if artWorker != nil {
+		artWorker.PruneOrphaned(ctx)
 		artWorker.RequeuePending(ctx)
 		wg.Add(1)
 		go func() {
