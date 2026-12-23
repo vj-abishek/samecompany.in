@@ -27,3 +27,29 @@ An AI music director curates the stream across four daily blocks: morning, flow 
 - Live stream, not on-demand
 - Available at: https://play.samecompany.in
 - Runs 24/7
+
+## FAQ
+
+**Is it free?**
+Yes, completely free. No account, no subscription, no ads.
+
+**Does it play Tamil Christian songs?**
+Yes. Tamil Christian music is part of the catalog alongside English CCM and Christian indie.
+
+**Is it available on mobile?**
+Yes. Open https://play.samecompany.in in any mobile browser. No app download needed.
+
+**Why does it sometimes play instrumental music?**
+The AI reads the time of day and mood signals. Late night and early morning blocks lean toward lo-fi instrumental to match the quieter hour.
+
+**Who made this?**
+Same Company is an independent project built by a small team that wanted a radio station they'd actually want to listen to — one that felt present, not programmed.
+
+**Does it collect my data?**
+Same Company does not require an account and does not collect personal information. Anonymous listening reactions (heart, fire, etc.) are used in real time to influence the stream and are not stored against any identity. No tracking, no ads, no profiles.
+
+**What technology powers it?**
+A live audio stream with an AI music director that reads the room — time of day, weather, listener reactions — and picks the next song in real time from a hand-curated catalog. Album art is quietly cleaned up in the background so the experience feels polished, not patched together.
+
+**Why does this exist?**
+Most Christian music apps feel like a church bulletin — functional but lifeless. Same Company was built to feel more like a friend's playlist: thoughtful, alive, and tuned to the moment. The goal is a station you can open at 11pm on a Wednesday and feel like it was made for exactly that.
