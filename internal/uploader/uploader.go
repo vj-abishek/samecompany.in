@@ -23,6 +23,10 @@ type Config struct {
 	// Prefix is the R2 key prefix for all HLS objects, e.g. "hls/".
 	// Must end with "/".
 	Prefix string
+	// PublicBase is the public HTTPS base URL for the HLS bucket (e.g. https://cdn.samecompany.in/hls).
+	// When set, segment URLs in the uploaded playlist are rewritten to absolute URLs
+	// so devices like Amazon Echo that don't resolve relative HLS paths can play the stream.
+	PublicBase string
 	// RetryMax is the maximum number of PUT attempts per object (default 3).
 	RetryMax int
 	// RetryDelay is the base delay for exponential backoff (default 1s).
@@ -167,7 +171,25 @@ func (u *Uploader) uploadPlaylist(ctx context.Context) error {
 		data = injectDiscontinuity(data, markers)
 	}
 
+	// Rewrite relative segment URLs to absolute so devices like Amazon Echo
+	// that don't resolve relative HLS paths can play the stream.
+	if u.cfg.PublicBase != "" {
+		data = rewriteSegmentURLs(data, strings.TrimRight(u.cfg.PublicBase, "/")+"/")
+	}
+
 	return u.putBytes(ctx, data, u.cfg.Prefix+"playlist.m3u8", "application/vnd.apple.mpegurl", "public, max-age=2, s-maxage=2")
+}
+
+// rewriteSegmentURLs prefixes bare segment filenames (no scheme) with base.
+func rewriteSegmentURLs(data []byte, base string) []byte {
+	lines := strings.Split(string(data), "\n")
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") && !strings.Contains(line, "://") {
+			lines[i] = base + line
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
 }
 
 // injectDiscontinuity inserts #EXT-X-DISCONTINUITY before each marked segment line.

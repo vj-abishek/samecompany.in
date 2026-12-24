@@ -616,6 +616,7 @@ func main() {
 	mux.HandleFunc("/thumb", handleThumb(sqlDB, h, artWorker, revVideoLookup))
 	mux.HandleFunc("/react", handleReact(h))
 	mux.HandleFunc("/report", handleReport(h))
+	mux.HandleFunc("/alexa", handleAlexa(r2PublicBase+"/playlist.m3u8"))
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -997,6 +998,88 @@ func runSyncDB() {
 	slog.Info("sync-db complete", "purged", purged, "failed", failed)
 	if failed > 0 {
 		os.Exit(1)
+	}
+}
+
+func handleAlexa(streamURL string) http.HandlerFunc {
+	type alexaRequest struct {
+		Request struct {
+			Type   string `json:"type"`
+			Intent struct {
+				Name string `json:"name"`
+			} `json:"intent"`
+		} `json:"request"`
+	}
+	ack := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"version":"1.0","response":{}}`)) //nolint:errcheck
+	}
+	play := func(w http.ResponseWriter, behavior string) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+			"version": "1.0",
+			"response": map[string]any{
+				"directives": []map[string]any{{
+					"type":         "AudioPlayer.Play",
+					"playBehavior": behavior,
+					"audioItem": map[string]any{
+						"stream": map[string]any{
+							"url":                  streamURL,
+							"token":                "sc-stream",
+							"offsetInMilliseconds": 0,
+						},
+					},
+				}},
+				"shouldEndSession": true,
+			},
+		})
+	}
+	stop := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+			"version": "1.0",
+			"response": map[string]any{
+				"directives":       []map[string]any{{"type": "AudioPlayer.Stop"}},
+				"shouldEndSession": true,
+			},
+		})
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req alexaRequest
+		json.NewDecoder(r.Body).Decode(&req) //nolint:errcheck
+		switch req.Request.Type {
+		case "LaunchRequest",
+			"PlaybackController.PlayCommandIssued":
+			play(w, "REPLACE_ALL")
+		case "IntentRequest":
+			switch req.Request.Intent.Name {
+			case "AMAZON.PauseIntent",
+				"AMAZON.StopIntent",
+				"AMAZON.CancelIntent",
+				"PlaybackController.PauseCommandIssued":
+				stop(w)
+			case "AMAZON.ResumeIntent",
+				"PlaybackController.NextCommandIssued",
+				"PlaybackController.PreviousCommandIssued":
+				play(w, "REPLACE_ALL")
+			default:
+				play(w, "REPLACE_ALL")
+			}
+		case "AudioPlayer.PlaybackNearlyFinished":
+			play(w, "ENQUEUE")
+		case "AudioPlayer.PlaybackStarted",
+			"AudioPlayer.PlaybackFinished",
+			"AudioPlayer.PlaybackStopped",
+			"AudioPlayer.PlaybackFailed",
+			"SessionEndedRequest":
+			ack(w)
+		default:
+			ack(w)
+		}
 	}
 }
 
